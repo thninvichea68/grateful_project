@@ -79,8 +79,11 @@ export type CutStockCategory = (typeof CUT_STOCK_CATEGORIES)[number];
 
 export const CHEA_STATUSES = ['UNPAID', 'PAID'] as const;
 export type CheaStatus = (typeof CHEA_STATUSES)[number];
-/** A ledger row's shown Chea status: NA when it has no clear fee (nothing owed to Chea). */
-export type CheaPaymentStatus = CheaStatus | 'NA';
+/**
+ * A ledger row's shown Chea status: AWAITING when its credit note is not checked yet in Chea
+ * Payments, NA when it has no clear fee otherwise (nothing owed to Chea).
+ */
+export type CheaPaymentStatus = CheaStatus | 'NA' | 'AWAITING';
 
 export const BILLING_DOC_STATUSES = ['DRAFT', 'ISSUED', 'VOID'] as const;
 export type BillingDocStatus = (typeof BILLING_DOC_STATUSES)[number];

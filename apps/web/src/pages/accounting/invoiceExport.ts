@@ -324,6 +324,47 @@ function putLine(ws: Worksheet, row: number, col: number, line: Part[] | undefin
   } else cell.value = { richText: line } as never;
 }
 
+/**
+ * A rough width (px on the printed sheet) of a line of text: Khmer marks that sit over, under
+ * or after a letter (U+17B4–17D3, the subscript sign and the letter after it) take little or no
+ * room; capitals and figures are wider than lower case.
+ */
+function textPx(line: Part[]): number {
+  let w = 0;
+  for (const { text, font } of line) {
+    const em = ((font.size ?? 10) * 4) / 3;
+    let sub = false;
+    for (const ch of text) {
+      const cp = ch.codePointAt(0)!;
+      if (sub) sub = false;
+      else if (cp === 0x17d2) sub = true;
+      else if (cp >= 0x17b6 && cp <= 0x17c5)
+        w += em * 0.35; // vowel signs: some take room beside the letter
+      else if (cp >= 0x17b4 && cp <= 0x17d3) continue;
+      else if (cp >= 0x1780 && cp <= 0x17ff) w += em * 0.62;
+      else if (ch === ' ') w += em * 0.28;
+      else if (/[A-Z0-9]/.test(ch)) w += em * (font.bold ? 0.7 : 0.64);
+      else w += em * 0.5;
+    }
+  }
+  return w;
+}
+
+/**
+ * Where the right-hand details start, as on the sheet: their lines are left-aligned under each
+ * other and the block sits against the right edge, so it starts in the column that leaves just
+ * room for its widest line (never left of `min`). `widths` are the columns' px, first to last.
+ */
+function rightStart(lines: Part[][], widths: number[], min: number): number {
+  const need = Math.max(0, ...lines.map(textPx));
+  let room = 0;
+  for (let col = widths.length; col > min; col--) {
+    room += widths[col - 1]!;
+    if (room >= need) return col;
+  }
+  return min;
+}
+
 /** Add a border to one side of every cell in a row's span. */
 export function rule(
   ws: Worksheet,
@@ -453,7 +494,8 @@ function taxOrDisbursement(
   // The invoice's own VAT percent, as printed (10 unless Settings → Tax Management changed it).
   const vat = fmtVatPercent(d.header.vatRate ?? DEFAULT_VAT_PERCENT);
   // The sheet's columns (px): No, Description, Quantity, Unit, Unit Price, Sub Total, VAT, Amount.
-  px(32, 313, 55, 48, 70, 75, 65, 75).forEach((w, i) => (ws.getColumn(i + 1 + o).width = w.width));
+  const COLS_PX = [32, 313, 55, 48, 70, 75, 65, 75];
+  px(...COLS_PX).forEach((w, i) => (ws.getColumn(i + 1 + o).width = w.width));
   const ALL: [number, number] = [1, 8];
   // Row 1: room for the DRAFT / CANCELLED mark.
   stamp(ws, 1, 8 + o, d.status);
@@ -471,10 +513,9 @@ function taxOrDisbursement(
   ht(r + 4, 12);
   r += 5;
 
-  // Customer on the left (A–D), document and shipment on the right (E–H), right-aligned.
-  // As on the sheet: 1.25fr to 1fr, so the right side has room for the Khmer labels.
-  const L: [number, number] = [1, 3];
-  const R: [number, number] = [4, 8];
+  // Customer on the left (from A), document and shipment on the right: lines left-aligned
+  // under each other, the block against the right edge (from D at most, as the sheet's
+  // 1.25fr to 1fr leaves the right side).
   const val = f(EN, 10);
   const ship = f(EN, 9);
   const kmLbl = f(KM, 10);
@@ -522,12 +563,18 @@ function taxOrDisbursement(
     typeof v === 'string' ? [{ text: v, font: ship }] : (v ?? []);
   // A long value takes more rows (about 68 characters a line on the left, 58 on the right);
   // the customer name stays on one line, as on the sheet.
-  for (let i = 0; i < Math.max(left.length, right.length); i++) {
-    const lv = lineUp(parts(left[i]), i === 0 ? Infinity : 68);
-    const rv = lineUp(parts(right[i]), 58);
+  const n = Math.max(left.length, right.length);
+  const lefts = Array.from({ length: n }, (_, i) =>
+    lineUp(parts(left[i]), i === 0 ? Infinity : 68),
+  );
+  const rights = Array.from({ length: n }, (_, i) => lineUp(parts(right[i]), 58));
+  const rc = rightStart(rights.flat(), COLS_PX, 4);
+  for (let i = 0; i < n; i++) {
+    const lv = lefts[i]!;
+    const rv = rights[i]!;
     for (let k = 0; k < Math.max(lv.length, rv.length); k++, r++) {
-      putLine(ws, r, o + L[0], lv[k], 'left');
-      putLine(ws, r, o + R[1], rv[k], 'right');
+      putLine(ws, r, o + 1, lv[k], 'left');
+      putLine(ws, r, o + rc, rv[k], 'left');
       ht(r, i === 3 ? 18 : 15);
     }
   }
@@ -698,7 +745,8 @@ function taxOrDisbursement(
 
 function debitNote(ws: Worksheet, d: BillingDoc): string {
   // NO, DESCRIPTION, Q'TY, U/M, PRICE, TOTAL (px, as on the sheet).
-  ws.columns = px(28, 445, 45, 55, 75, 85);
+  const COLS_PX = [28, 445, 45, 55, 75, 85];
+  ws.columns = px(...COLS_PX);
   const ALL: [number, number] = [1, 6];
   stamp(ws, 1, 6, d.status);
   const no = { merge: false }; // no merged cells on the invoice sheets
@@ -750,13 +798,18 @@ function debitNote(ws: Worksheet, d: BillingDoc): string {
   const parts = (v: (typeof left)[number] | undefined): Part[] =>
     typeof v === 'string' ? [{ text: v, font: f(EN, 9) }] : (v ?? []);
   // A long value takes more rows (about 64 characters a line on the left, 40 on the right).
+  // The right side as on the tax invoice: left-aligned lines, against the right edge.
   let r = 4;
-  for (let i = 0; i < Math.max(left.length, right.length); i++) {
-    const lv = lineUp(parts(left[i]), 64);
-    const rv = lineUp(parts(right[i]), 40);
+  const n = Math.max(left.length, right.length);
+  const lefts = Array.from({ length: n }, (_, i) => lineUp(parts(left[i]), 64));
+  const rights = Array.from({ length: n }, (_, i) => lineUp(parts(right[i]), 40));
+  const rc = rightStart(rights.flat(), COLS_PX, 3);
+  for (let i = 0; i < n; i++) {
+    const lv = lefts[i]!;
+    const rv = rights[i]!;
     for (let k = 0; k < Math.max(lv.length, rv.length); k++, r++) {
       putLine(ws, r, 1, lv[k], 'left');
-      putLine(ws, r, 6, rv[k], 'right');
+      putLine(ws, r, rc, rv[k], 'left');
       height(ws, r, 15);
     }
   }

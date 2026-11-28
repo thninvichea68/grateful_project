@@ -35,7 +35,8 @@ const date = (iso: string) => {
 };
 const weekday = (iso: string) =>
   date(iso).toLocaleDateString('en-US', { weekday: 'long', timeZone: 'UTC' });
-const cheaText = (s: string) => (s === 'PAID' ? 'PAID' : s === 'UNPAID' ? 'NOT YET' : 'N/A');
+const cheaText = (s: string) =>
+  s === 'PAID' ? 'PAID' : s === 'UNPAID' ? 'NOT YET' : s === 'AWAITING' ? 'AWAITING CHECK' : 'N/A';
 /** "11" as a number, as the workbook types it; "11+" stays text. */
 const portNo = (v: string | null) => (v && /^\d+$/.test(v) ? Number(v) : v);
 

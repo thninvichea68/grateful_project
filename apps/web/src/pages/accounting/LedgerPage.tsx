@@ -24,7 +24,12 @@ const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Frida
 /** 2026-08-22 → Saturday (the date is a plain calendar day, so read it as UTC). */
 const weekday = (iso: string | null | undefined) =>
   iso ? (WEEKDAYS[new Date(`${iso.slice(0, 10)}T00:00:00Z`).getUTCDay()] ?? '-') : '-';
-const CHEA_LABEL: Record<string, string> = { PAID: 'Paid', UNPAID: 'Unpaid', NA: 'N/A' };
+const CHEA_LABEL: Record<string, string> = {
+  PAID: 'Paid',
+  UNPAID: 'Unpaid',
+  NA: 'N/A',
+  AWAITING: 'Awaiting check',
+};
 const money = { kind: 'number', format: m } as const;
 const asDate = { kind: 'date', format: fmtDate } as const;
 
@@ -195,6 +200,8 @@ export function LedgerPage() {
             <option value="">Paid &amp; unpaid</option>
             <option value="UNPAID">Unpaid</option>
             <option value="PAID">Paid</option>
+            <option value="AWAITING">Awaiting check</option>
+            <option value="NA">N/A</option>
           </select>
           <SearchBox
             className={l.search}
@@ -303,8 +310,8 @@ export function LedgerPage() {
                   onKeyDown={(e) => e.key === 'Enter' && setOpen(r)}
                 >
                   <td>
-                    {/* No broker credit note (no clear fee): nothing to pay Chea, left blank. */}
-                    {r.cheaStatus !== 'NA' && <CheaPill status={r.cheaStatus} />}
+                    {/* N/A: nothing to pay Chea; Awaiting check: credit note not checked yet. */}
+                    <CheaPill status={r.cheaStatus} />
                   </td>
                   <td
                     title={

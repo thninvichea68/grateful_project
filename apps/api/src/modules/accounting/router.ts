@@ -197,7 +197,16 @@ accountingRouter.get('/ledger/export.xlsx', async (req, res) => {
     [vatHeader, 10, (r) => Number(r.vat)],
     ['DN Total', 11, (r) => Number(r.dnTotal)],
     ['Net Profit', 12, (r) => Number(r.netProfit)],
-    ['Chea', 9, (r) => (r.cheaStatus === 'NA' ? 'N/A' : r.cheaStatus)],
+    [
+      'Chea',
+      14,
+      (r) =>
+        r.cheaStatus === 'NA'
+          ? 'N/A'
+          : r.cheaStatus === 'AWAITING'
+            ? 'AWAITING CHECK'
+            : r.cheaStatus,
+    ],
     ['Mark', 18, (r) => r.mark],
   ];
   ws.columns = cols.map(([header, width]) => ({ header, width }));

@@ -54,12 +54,20 @@ const CHEA_MONTHS = sql`
 export const CHEA_JOIN = sql`LEFT JOIN (${CHEA_MONTHS}) cm ON cm.month = date_trunc('month', ${LEDGER_DATE})::date`;
 
 /**
- * A ledger row's Chea payment status; needs CHEA_JOIN. A row with no clear fee owes Chea
+ * A ledger row's Chea payment status; needs CHEA_JOIN. A shipment whose credit note is made
+ * but not checked yet in Chea Payments is AWAITING (its clear fee isn't in the ledger yet).
+ * Otherwise a row with no clear fee owes Chea
  * nothing: NA (not counted, not in the Unpaid filter). A month whose payments plus carried
  * credit cover its clear fee is Paid; before CHEA_TRACKED_FROM an uncovered month keeps its
  * imported status, so recorded payments can settle an old month but never unpay it.
  */
-export const CHEA_STATUS = sql`(CASE WHEN coalesce(a.clear_fee, 0) = 0 THEN 'NA'
+export const CHEA_STATUS = sql`(CASE WHEN coalesce(a.clear_fee, 0) = 0 AND a.kind = 'SERVICE' AND EXISTS (
+    SELECT 1 FROM credit_notes c WHERE c.status <> 'VOID' AND c.review_status <> 'CHECKED'
+      AND (c.accounting_record_id = a.id
+           OR (c.accounting_record_id IS NULL AND c.client_id = a.client_id
+               AND upper(c.declare_no) = (SELECT upper(x.declare_no) FROM customs_declarations x WHERE x.id = a.declaration_id))))
+    THEN 'AWAITING'
+  WHEN coalesce(a.clear_fee, 0) = 0 THEN 'NA'
   WHEN cm.settled THEN 'PAID'
   WHEN ${LEDGER_DATE} < ${CHEA_TRACKED_FROM}::date THEN a.chea_status::text
   ELSE 'UNPAID' END)`;

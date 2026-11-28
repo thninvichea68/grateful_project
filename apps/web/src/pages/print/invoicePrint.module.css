@@ -140,11 +140,14 @@
 .meta > * {
   min-width: 0;
 }
+/* The right side stays at the right edge, its lines left-aligned under each other. */
 .metaRight {
-  text-align: right;
+  text-align: left;
   display: flex;
   flex-direction: column;
-  align-items: flex-end;
+  align-items: flex-start;
+  justify-self: end;
+  max-width: 100%;
 }
 /* One header line that never wraps: InvoicePrint's FitLine lowers --fit until it fits. */
 .fitLine {

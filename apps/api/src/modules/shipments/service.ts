@@ -112,8 +112,9 @@ export function shipmentWhere(f: ShipmentFilters, extra: SQL[] = []) {
   // An import by its ETA, an export by its ETD.
   if (f.from) conds.push(sql`${shipmentDate()} >= ${f.from}::date`);
   if (f.to) conds.push(sql`${shipmentDate()} <= ${f.to}::date`);
-  // By the first declare date (the Clearance Date column); undeclared shipments drop out.
-  if (f.month) conds.push(sql`to_char(${periodDate()}, 'YYYY-MM') = ${f.month}`);
+  // By the first declare date (the Clearance Date column), else the day it was added.
+  // A search looks in every month, so a shipment is found whichever month is picked.
+  if (f.month && !f.q?.trim()) conds.push(sql`to_char(${periodDate()}, 'YYYY-MM') = ${f.month}`);
   if (f.billing === 'UNBILLED') conds.push(unbilledSql());
   if (f.q) {
     const like = likePattern(f.q);
@@ -1083,7 +1084,14 @@ export async function deleteShipment(id: string, req: Request): Promise<void> {
         );
     }
     await audit(tx, { action: 'DELETE', entity: 'shipment', entityId: id, before }, req);
-    await tx.update(shipments).set({ deletedAt: new Date() }).where(eq(shipments.id, id));
+    const deletedAt = new Date();
+    await tx.update(shipments).set({ deletedAt }).where(eq(shipments.id, id));
+    // Its invoice numbers and declare nos. are free again for other shipments.
+    await tx.update(cargoInvoices).set({ deletedAt }).where(eq(cargoInvoices.shipmentId, id));
+    await tx
+      .update(customsDeclarations)
+      .set({ deletedAt })
+      .where(eq(customsDeclarations.shipmentId, id));
   });
 }
 

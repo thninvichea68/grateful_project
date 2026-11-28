@@ -69,4 +69,15 @@ describe('shipment status', () => {
     // The shipment's own status follows: Exception, not Completed.
     expect(parsed.status).toBe('EXCEPTION');
   });
+
+  it("takes an air export's flight date as its ATD, so it completes", () => {
+    const air = { ...base, transportMode: 'AIR', loadType: 'NONE', atd: '' } as const;
+    const flown = shipmentInputSchema.parse({ ...air, etd: '2026-11-23' });
+    expect(flown.atd).toBe('2026-11-23');
+    expect(flown.status).toBe('COMPLETED');
+    // No flight date yet: still pending. A sea export keeps its own ATD.
+    expect(shipmentInputSchema.parse(air).status).toBe('PENDING');
+    const sea = shipmentInputSchema.parse({ ...base, etd: '2026-09-01' });
+    expect(sea.atd).toBe('2026-09-04');
+  });
 });

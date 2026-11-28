@@ -526,6 +526,34 @@
       "when": 1795191182418,
       "tag": "0074_quotation_costs_sales_manager",
       "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "7",
+      "when": 1795753179649,
+      "tag": "0075_bill_plan_unit",
+      "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "7",
+      "when": 1795769399811,
+      "tag": "0076_easy_kronos",
+      "breakpoints": true
+    },
+    {
+      "idx": 77,
+      "version": "7",
+      "when": 1795769601236,
+      "tag": "0077_dear_colleen_wing",
+      "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "7",
+      "when": 1795783282607,
+      "tag": "0078_air_flight_date_atd",
+      "breakpoints": true
     }
   ]
 }

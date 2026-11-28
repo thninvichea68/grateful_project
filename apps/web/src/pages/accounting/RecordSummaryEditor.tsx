@@ -6,9 +6,7 @@ import { BackLink, backRow } from '../../components/BackLink';
 import {
   CONTAINER_SIZES,
   DEFAULT_CHARGE_UNITS,
-  RECORD_SUMMARY_GROUP_LABEL,
   RECORD_SUMMARY_ITEMS,
-  RECORD_SUMMARY_LEDGER_GROUPS,
   recordSummaryItems,
   vatMark,
   chargeLineAmount,
@@ -64,7 +62,6 @@ const blankLine = (unit: string) => ({
   unit,
   unitPrice: '',
   mark: '',
-  ledgerType: '',
 });
 /** The Unit dropdown's "+ Add New" choice. */
 const NEW_ITEM = '__new__';
@@ -77,8 +74,6 @@ const itemsFor = (direction: unknown, shipUnit: string, vatPercent?: number) =>
       unit: chargeLineUnit(description, shipUnit),
       unitPrice: '',
       mark,
-      // Picked on every line: the bill (Tax / DIS / DN) it goes on.
-      ledgerType: '',
     }),
   );
 /** The unit the summary's charges are billed in, from its transport type and container size. */
@@ -1132,21 +1127,6 @@ function RecordSummaryEditor({
                     placeholder="Mark"
                     aria-label={`Line ${i + 1} mark`}
                   />
-                  <select
-                    className={`form-select-box ${r.type}`}
-                    {...register(`lines.${i}.ledgerType`)}
-                    aria-label={`Line ${i + 1} type`}
-                    aria-invalid={!!lineErr(i, 'ledgerType')}
-                    title={lineErr(i, 'ledgerType') ?? 'The bill this line goes on'}
-                    data-empty={!values.lines?.[i]?.ledgerType || undefined}
-                  >
-                    <option value="">Type…</option>
-                    {RECORD_SUMMARY_LEDGER_GROUPS.map((g) => (
-                      <option key={g} value={g}>
-                        {RECORD_SUMMARY_GROUP_LABEL[g]}
-                      </option>
-                    ))}
-                  </select>
                   {editable && (
                     // The last line can't go (a summary needs one), so the button clears it.
                     <button
