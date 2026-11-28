@@ -193,11 +193,13 @@ const plain = (v: string | number) =>
   Number(v).toLocaleString('en-US', { maximumFractionDigits: 3 });
 
 /**
- * Documents dated from November 2026 print in the newer layout: even margins, and the details
- * on both sides as label : value columns, left-aligned. Older ones keep the engine's layout.
+ * The newer layout (even margins, details as label : value columns, left-aligned) is switched
+ * off: every document prints in the old layout, whatever its date (rolled back 2026-11-27).
+ * To bring it back for documents dated from a day, set LAYOUT_2_FROM to that 'YYYY-MM-DD'.
  */
-export const LAYOUT_2_FROM = '2026-11-01';
-export const isLayout2 = (date: string | null | undefined) => !!date && date >= LAYOUT_2_FROM;
+export const LAYOUT_2_FROM = null as string | null;
+export const isLayout2 = (date: string | null | undefined) =>
+  !!LAYOUT_2_FROM && !!date && date >= LAYOUT_2_FROM;
 
 /** The sheet's class: these three use the engine's own paper (padding and fonts). */
 export function sheetClass(type: BillingDocType, date?: string | null): string {

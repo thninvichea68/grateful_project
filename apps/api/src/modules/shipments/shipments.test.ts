@@ -627,6 +627,43 @@ describe('shipments', () => {
     );
   });
 
+  it("frees a deleted shipment's invoice numbers for the factory", async () => {
+    const h = await as('OPERATOR');
+    const first = await request(app).post('/api/v1/shipments').set(h).send(exportShipment());
+    expect(first.status).toBe(201);
+    const del = await request(app)
+      .delete(`/api/v1/shipments/${first.body.id}`)
+      .set(await as('ADMIN'));
+    expect(del.status).toBe(204);
+    const again = await request(app)
+      .post('/api/v1/shipments')
+      .set(h)
+      .send(exportShipment({ declarations: [] }));
+    expect(again.status).toBe(201);
+  });
+
+  it("frees a deleted shipment's declare no. for another shipment", async () => {
+    const h = await as('OPERATOR');
+    const first = await request(app).post('/api/v1/shipments').set(h).send(exportShipment());
+    expect(first.status).toBe(201);
+    const declareNo = first.body.declarations[0].declareNo;
+    // While the shipment exists, its declare no. is refused elsewhere.
+    const dup = await request(app)
+      .post('/api/v1/shipments')
+      .set(h)
+      .send(exportShipment({ clientId: basics.jyx.id }));
+    expect(dup.status).toBe(409);
+    expect(dup.body.error.message).toBe(
+      `Declaration ${declareNo} is already recorded on another shipment`,
+    );
+    const del = await request(app)
+      .delete(`/api/v1/shipments/${first.body.id}`)
+      .set(await as('ADMIN'));
+    expect(del.status).toBe(204);
+    const again = await request(app).post('/api/v1/shipments').set(h).send(exportShipment());
+    expect(again.status).toBe(201);
+  });
+
   it('lets another factory use the same invoice number', async () => {
     const h = await as('OPERATOR');
     await request(app).post('/api/v1/shipments').set(h).send(exportShipment());

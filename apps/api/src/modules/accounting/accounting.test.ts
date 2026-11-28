@@ -1003,7 +1003,7 @@ describe('billing documents', () => {
     expect(await count({ monthOfYear: (m % 12) + 1 })).toBe(0);
   });
 
-  it("a record summary line's Type decides its bill, and every line needs one", async () => {
+  it('a record summary line goes on its bill by its Mark; no Type is needed', async () => {
     const h = await as('ACCOUNTANT');
     const rec = await ledgerRow();
     const pre = (
@@ -1012,39 +1012,29 @@ describe('billing documents', () => {
         .query({ recordId: rec.id })
         .set(h)
     ).body;
-    const line = (description: string, unitPrice: string, ledgerType: string, mark = '') => ({
+    const line = (description: string, unitPrice: string, mark = '') => ({
       description,
       qty: '1',
       unit: 'SHIP',
       unitPrice,
       mark,
-      ledgerType,
     });
-    const missing = await request(app)
-      .post('/api/v1/accounting/docs/record-summaries')
-      .set(h)
-      .send({ ...pre, lines: [line('EXPORT PROCESSING FEE', '100', 'INV'), line('X', '1', '')] });
-    expect(missing.status).toBe(400);
-    expect(JSON.stringify(missing.body)).toMatch(/Choose the type/);
-
     const rs = await request(app)
       .post('/api/v1/accounting/docs/record-summaries')
       .set(h)
       .send({
         ...pre,
         lines: [
-          line('EXPORT PROCESSING FEE', '100', 'INV', 'VAT 10%'),
-          // No Receipt mark, but typed DIS: it goes on the DIS.
-          line('TRUCKING FEE', '40', 'DIS'),
-          // Marked Receipt, but typed DN.
-          line('CUSTOMS PROCESSING FEE', '20', 'DN', 'Receipt'),
+          line('EXPORT PROCESSING FEE', '100', 'VAT 10%'),
+          line('CUSTOMS PROCESSING FEE', '40', 'Receipt'),
+          line('TRUCKING FEE', '20'),
         ],
       })
       .expect(201);
-    expect(rs.body.lines.map((l: { ledgerType: string }) => l.ledgerType)).toEqual([
-      'INV',
-      'DIS',
-      'DN',
+    expect(rs.body.lines.map((l: { ledgerType: string | null }) => l.ledgerType)).toEqual([
+      null,
+      null,
+      null,
     ]);
     await request(app)
       .post(`/api/v1/accounting/docs/record-summaries/${rs.body.id}/issue`)

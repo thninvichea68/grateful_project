@@ -130,16 +130,16 @@ describe('Invoice Excel', () => {
     expect(ws.getCell('A8').value).toBeNull();
     expect(ws.getCell('A9').value).toBe('វិក្កយបត្រអាករ');
     expect(ws.getCell('A10').value).toBe('TAX INVOICE');
-    // Customer on the left, the invoice on the right (in H, running left).
+    // Customer on the left; the invoice on the right, its lines left-aligned from D, as printed.
     expect(text(ws.getCell('A13').value)).toBe('JR APPAREL CO.,LTD');
-    expect(text(ws.getCell('H12').value)).toBe('លេខវិក្កយបត្រ / Invoice No: GS26-360');
-    expect(text(ws.getCell('H13').value)).toBe('កាលបរិច្ឆេទវិក្កយបត្រ / Invoice Date: 03-SEP-2026');
+    expect(text(ws.getCell('D12').value)).toBe('លេខវិក្កយបត្រ / Invoice No: GS26-360');
+    expect(text(ws.getCell('D13').value)).toBe('កាលបរិច្ឆេទវិក្កយបត្រ / Invoice Date: 03-SEP-2026');
     // A long address takes a second row rather than a merged, wrapped cell.
     expect(text(ws.getCell('A14').value)).toMatch(/^អាស័យដ្ឋាន \/ Address: KAOH KNOR/);
     expect(text(ws.getCell('A15').value)).toBe('STUENG DISTRICT, KANDAL');
-    expect(ws.getCell('H16').value).toBe('GROSS WEIGHT: 16,864.80 KGS');
-    expect(ws.getCell('H21').value).toBe('Exchange Rate: 1USD = 4,100 KHR');
-    expect(ws.getCell('H21').alignment?.horizontal).toBe('right');
+    expect(ws.getCell('D16').value).toBe('GROSS WEIGHT: 16,864.80 KGS');
+    expect(ws.getCell('D21').value).toBe('Exchange Rate: 1USD = 4,100 KHR');
+    expect(ws.getCell('D21').alignment?.horizontal).toBe('left');
     // Two-line headings between 2px rules; lines with formulas.
     expect(text(ws.getCell('B23').value)).toBe('បរិយាយមុខទំនិញ\nDescription');
     expect(ws.getCell('B23').border?.top?.style).toBe('medium');
@@ -168,10 +168,10 @@ describe('Invoice Excel', () => {
   it('shows the volume as NON for a shipment by air', async () => {
     await exportInvoiceExcel(tax, company);
     const sea = (await load()).getWorksheet('GS26-360')!;
-    expect(sea.getCell('H17').value).toBe('VOLUME: 12 CBM');
+    expect(sea.getCell('D17').value).toBe('VOLUME: 12 CBM');
     await exportInvoiceExcel({ ...tax, header: { ...tax.header, transportMode: 'AIR' } }, company);
     const ws = (await load()).getWorksheet('GS26-360')!;
-    expect(ws.getCell('H17').value).toBe('VOLUME: NON');
+    expect(ws.getCell('D17').value).toBe('VOLUME: NON');
   });
 
   it('by air prints the Container No. as the FLIGHT NO, else the shipment’s flight no.', async () => {
@@ -217,8 +217,8 @@ describe('Invoice Excel', () => {
     expect(ws.model.merges).toEqual([]);
     expect(ws.getCell('A2').value).toBe('DEBIT NOTE');
     expect(text(ws.getCell('A4').value)).toBe('Customer: JR APPAREL CO.,LTD');
-    expect(text(ws.getCell('F4').value)).toBe('DN No: JR2609001');
-    expect(text(ws.getCell('F5').value)).toBe('DN Date: 03-SEP-2026');
+    expect(text(ws.getCell('D4').value)).toBe('DN No: JR2609001');
+    expect(text(ws.getCell('D5').value)).toBe('DN Date: 03-SEP-2026');
     expect(text(ws.getCell('A6').value)).toBe('DISTRICT, KANDAL'); // the address's second row
     expect(ws.getCell('A7').value).toBe('SHIPPER: JR APPAREL CO., LTD.');
     expect(ws.getCell('B13').value).toBe('DESCRIPTION');

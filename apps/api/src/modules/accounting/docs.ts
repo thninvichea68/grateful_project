@@ -48,7 +48,7 @@ import {
   taxInvoices,
 } from '../../db/schema';
 import { audit } from '../../lib/audit';
-import { planCbm } from '../../lib/shipmentCbm';
+import { planCbm, planUnit } from '../../lib/shipmentCbm';
 import { businessRule, conflict, notFound } from '../../lib/errors';
 import { likePattern, paginate, queryRows, toPaginated, whereAll } from '../../lib/listing';
 import { clientCondition } from '../../lib/clientScope';
@@ -393,6 +393,11 @@ async function withPlanCbm(tx: Tx, type: BillingDocType, input: Input, values: R
       ? { clientId: input.clientId as string, declareNo: input.declareNo as string | null }
       : undefined,
   );
+  // The tax invoice / DIS / DN print the plan's quantity unit, never a typed one.
+  if (type === 'tax-invoices' || type === 'disbursements' || type === 'debit-notes') {
+    const unit = await planUnit(tx, input.accountingRecordId as string | null | undefined);
+    if (unit !== null) values.pkgsUnit = unit;
+  }
   if (cbm === null) return;
   if (type === 'record-summaries') values.cbm = values.transportMode === 'AIR' ? 'NON' : cbm;
   else if (type === 'credit-notes') values.cbm = cbm;
@@ -1834,7 +1839,7 @@ export async function listCreditNoteReview(p: {
       SELECT s.direction, s.transport_mode
       FROM customs_declarations d JOIN shipments s ON s.id = d.shipment_id
       WHERE d.id = a.declaration_id
-         OR (a.declaration_id IS NULL AND lower(d.declare_no) = lower(t.declare_no))
+         OR (a.declaration_id IS NULL AND d.deleted_at IS NULL AND lower(d.declare_no) = lower(t.declare_no))
       ORDER BY d.created_at DESC LIMIT 1
     ) x ON true`;
   const [counts] = await queryRows<CreditNoteReviewCounts>(
@@ -2140,7 +2145,7 @@ const MESSAGE_FROM = sql`FROM credit_note_messages m
     SELECT s.direction, s.transport_mode
     FROM customs_declarations d JOIN shipments s ON s.id = d.shipment_id
     WHERE d.id = a.declaration_id
-       OR (a.declaration_id IS NULL AND lower(d.declare_no) = lower(t.declare_no))
+       OR (a.declaration_id IS NULL AND d.deleted_at IS NULL AND lower(d.declare_no) = lower(t.declare_no))
     ORDER BY d.created_at DESC LIMIT 1
   ) x ON true`;
 

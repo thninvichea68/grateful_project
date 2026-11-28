@@ -341,7 +341,8 @@ export const followShipmentUnit = (
  * - DIS: every line marked "Receipt" (paid on the client's behalf and re-billed at cost),
  *   except LOLO Empty Container, which is billed on the debit note even with a receipt;
  * - DN: everything else (trucking, handling, document, permit, LOLO empty container…).
- * A line's Type, picked on the summary, decides instead; older lines without one follow the rule.
+ * Lines saved while a Type was picked on the summary (Nov 2026) keep it until saved again;
+ * the Type column is gone (2026-11-28), so every line now follows the rule.
  */
 export const RECORD_SUMMARY_LEDGER_GROUPS = ['INV', 'DIS', 'DN'] as const;
 export type RecordSummaryLedgerGroup = (typeof RECORD_SUMMARY_LEDGER_GROUPS)[number];

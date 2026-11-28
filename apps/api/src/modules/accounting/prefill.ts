@@ -156,7 +156,8 @@ export async function prefill(
     hbl: c.hbl ?? 'NON',
     containerSize: c.containerSize,
     pkgs: Number(c.ctns) ? n(c.ctns) : c.quantity ? n(c.quantity) : null,
-    pkgsUnit: Number(c.ctns) ? 'CTNS' : c.quantity ? c.quantityUnit : null,
+    // The shipping plan's unit, as the plan shows it (CTNS only when the plan has none).
+    pkgsUnit: c.quantityUnit?.trim() || (Number(c.ctns) ? 'CTNS' : null),
   };
   const customer = {
     customerNameEn: (c.legalName ?? c.clientName).toUpperCase(),

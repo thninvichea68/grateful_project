@@ -79,8 +79,6 @@ export type Values = Record<string, unknown> & {
     unit: string;
     unitPrice: string;
     mark: string;
-    /** Record summaries only: INV (Tax) / DIS / DN, '' until picked. */
-    ledgerType?: string;
   }[];
 };
 
@@ -203,10 +201,6 @@ export function initialValues(
     unit: str(l.unit),
     unitPrice: num(l.unitPrice),
     mark: str(l.mark),
-    // Record summaries: Tax (INV) / DIS / DN; blank until picked on older lines.
-    ...(type === 'record-summaries'
-      ? { ledgerType: str((l as { ledgerType?: string | null }).ledgerType) }
-      : {}),
   }));
   return {
     ...header,
@@ -385,6 +379,8 @@ function Editor({
   // A shipment's bill shows its shipping plan's CBM (changed on the plan, never here).
   const planCbm = (name: string) =>
     !!defaults.accountingRecordId && (name === 'volumeCbm' || name === 'cbm');
+  // …and its unit (CTNS, PKGS…), so the bill and the plan never disagree.
+  const planUnit = (name: string) => !!defaults.accountingRecordId && name === 'pkgsUnit';
 
   /** One header field in its section's grid; long values wrap instead of being cut off. */
   const renderField = (f: FieldDef) => {
@@ -393,6 +389,7 @@ function Editor({
       (f.name === cfg.numberField && (isShipmentDoc(type) || issuedEdit)) ||
       ((linked || issuedEdit) && (f.name === cfg.dateField || f.name === 'exchangeRate')) ||
       planCbm(f.name) ||
+      planUnit(f.name) ||
       f.name === 'customerVattin';
     const placeholder =
       f.name === cfg.numberField && isShipmentDoc(type) ? 'Given automatically' : f.placeholder;
@@ -442,9 +439,11 @@ function Editor({
               locked
                 ? f.name === 'customerVattin'
                   ? "The client's VATTIN: change it on the client"
-                  : issuedEdit
-                    ? 'Issued: use "Correct number / date" to change it'
-                    : 'From the Monthly Ledger'
+                  : planUnit(f.name)
+                    ? 'From the shipping plan: change the unit there'
+                    : issuedEdit
+                      ? 'Issued: use "Correct number / date" to change it'
+                      : 'From the Monthly Ledger'
                 : undefined
             }
             {...register(f.name)}

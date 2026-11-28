@@ -223,12 +223,13 @@ export const cargoInvoices = pgTable(
     currency: char('currency', { length: 3 }).notNull().default('USD'),
     sortOrder: integer('sort_order').notNull().default(0),
     ...timestamps,
+    /** Set when its shipment is deleted: the invoice no. is free for the factory again. */
+    ...softDelete,
   },
   (t) => [
-    uniqueIndex('cargo_invoices_client_invoice_no_unique').on(
-      t.clientId,
-      sql`upper(${t.invoiceNo})`,
-    ),
+    uniqueIndex('cargo_invoices_client_invoice_no_unique')
+      .on(t.clientId, sql`upper(${t.invoiceNo})`)
+      .where(sql`${t.deletedAt} IS NULL`),
     index('cargo_invoices_shipment_idx').on(t.shipmentId),
   ],
 );
@@ -318,14 +319,19 @@ export const customsDeclarations = pgTable(
       .notNull()
       .references(() => shipments.id, { onDelete: 'cascade' }),
     /** Null = pending: an air shipment's declaration dated before customs numbers it. */
-    declareNo: text('declare_no').unique(),
+    declareNo: text('declare_no'),
     declareDate: date('declare_date').notNull(),
     portId: uuid('port_id').references(() => ports.id, { onDelete: 'restrict' }),
     notes: text('notes'),
     createdById: uuid('created_by_id').references(() => users.id, { onDelete: 'set null' }),
     ...timestamps,
+    /** Set when its shipment is deleted: the declare no. is free for another shipment. */
+    ...softDelete,
   },
   (t) => [
+    uniqueIndex('customs_declarations_declare_no_unique')
+      .on(t.declareNo)
+      .where(sql`${t.deletedAt} IS NULL`),
     index('customs_declarations_shipment_idx').on(t.shipmentId),
     index('customs_declarations_date_idx').on(t.declareDate),
   ],

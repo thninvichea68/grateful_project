@@ -1192,7 +1192,7 @@ export async function importPlan(
     (
       await queryRows<{ n: string }>(
         db,
-        sql`SELECT upper(declare_no) AS n FROM customs_declarations`,
+        sql`SELECT upper(declare_no) AS n FROM customs_declarations WHERE deleted_at IS NULL`,
       )
     ).map((r) => r.n),
   );

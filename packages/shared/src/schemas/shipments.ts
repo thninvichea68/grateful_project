@@ -355,6 +355,11 @@ export const shipmentInputSchema = z
       'Declaration',
     );
   })
+  // An air export's flight date (kept as the ETD) is its ATD: it has no ATD field of its own,
+  // so the ATD column and the "Completed at ATD" rule go by the flight date.
+  .transform((s) =>
+    s.direction === 'EXPORT' && s.transportMode === 'AIR' && s.etd ? { ...s, atd: s.etd } : s,
+  )
   // The statuses follow from the dates and declarations; only a clearance Exception is chosen.
   .transform((s) => ({
     ...s,

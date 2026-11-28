@@ -60,7 +60,7 @@ export const ledgerListQuerySchema = paginationQuerySchema.extend({
     .regex(/^\d{4}$/, 'Use YYYY')
     .optional(),
   clientId: z.string().uuid().optional(),
-  cheaStatus: z.enum(CHEA_STATUSES).optional(),
+  cheaStatus: z.enum([...CHEA_STATUSES, 'NA', 'AWAITING']).optional(),
   pageSize: z.coerce.number().int().min(1).max(1000).default(100),
   /** Header filters, Excel style: the values each column keeps. */
   filters: headerFiltersParam.optional(),
@@ -269,7 +269,7 @@ export const billingLineInputSchema = z.object({
   unit: optText(20),
   unitPrice: decimal(4, { min: 0, allowEmpty: false }),
   mark: optText(100),
-  /** Record summaries: the line's Type — Tax (INV), DIS or DN. Required there. */
+  /** Record summaries: a line's Type (Tax (INV), DIS or DN). No longer picked on screen; null lets its Mark decide. */
   ledgerType: z
     .enum(['INV', 'DIS', 'DN'])
     .nullish()
@@ -360,22 +360,9 @@ export const creditNoteInputSchema = z.object({
   declareNo: optText(30),
 });
 
-/** A record summary line must say which bill it goes on: Tax (INV), DIS or DN. */
-const recordSummaryLineSchema = billingLineInputSchema.extend({
-  // Blank in the form until picked; saving needs one.
-  ledgerType: z
-    .enum(['INV', 'DIS', 'DN', ''])
-    .nullish()
-    .transform((v, ctx) => {
-      if (v) return v;
-      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Choose the type: Tax, DIS or DN' });
-      return z.NEVER;
-    }),
-});
-
 export const recordSummaryInputSchema = z.object({
   ...docBase,
-  lines: z.array(recordSummaryLineSchema).min(1, 'Add at least one line'),
+  lines: z.array(billingLineInputSchema).min(1, 'Add at least one line'),
   direction: z.enum(DIRECTIONS),
   transportMode: z.enum(TRANSPORT_MODES),
   loadType: z.enum(LOAD_TYPES),
