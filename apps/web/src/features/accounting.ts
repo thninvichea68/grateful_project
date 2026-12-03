@@ -322,6 +322,19 @@ export function useSetRecordSummaryReview() {
   });
 }
 
+/** The declare no. of a submitted record summary that went in without one (fills the ledger once approved). */
+export function useSetRecordSummaryDeclareNo() {
+  const invalidate = useInvalidateAccounting();
+  return useMutation({
+    mutationFn: ({ id, declareNo }: { id: string; declareNo: string }) =>
+      api<{ drafts?: number }>(`/accounting/docs/record-summaries/${id}/declare-no`, {
+        method: 'PATCH',
+        json: { declareNo },
+      }),
+    onSuccess: invalidate,
+  });
+}
+
 /** My Credit Note inbox (messages from accounting). */
 export function useCreditNoteInbox(enabled = true) {
   return useQuery({
@@ -436,6 +449,11 @@ export interface CompanyInfo {
     accountNo?: string | null;
     onInvoice?: boolean | null;
   }[];
+}
+/** Khmer address line for letterheads: "អាស័យដ្ឋាន : …", once — the saved address may already carry the label. */
+export function khmerAddressLine(addressKm?: string | null): string {
+  const body = (addressKm ?? '').replace(/^\s*(អាសយដ្ឋាន|អាស័យដ្ឋាន)\s*[:：]?\s*/u, '');
+  return `អាស័យដ្ឋាន : ${body}`;
 }
 export function useCompany() {
   return useQuery({

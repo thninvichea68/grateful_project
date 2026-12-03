@@ -324,7 +324,7 @@ function CreditNotedEditor({
     await action.mutateAsync({ action: 'void', id: doc.id, body: { reason } });
     toast('Credit Note discarded.');
   };
-  // Accounting's decision, from Accounting → Chea Payments (not the broker's own Credit Note).
+  // Accounting's decision, from Accounting → Broker Payments (not the broker's own Credit Note).
   const setReview = useSetCreditNoteReview();
   const [revising, setRevising] = useState(false);
   const reviewStatus = doc?.header.reviewStatus as CreditNoteReviewStatus | undefined;
@@ -491,7 +491,7 @@ function CreditNotedEditor({
           <div className={`${s.headText} ${backRow}`}>
             <BackLink to={base} label="Credit Note" />
             <h2>
-              Credit Note (Chea Payment){' '}
+              Credit Note (Broker Payment){' '}
               {doc?.number && <span className={s.number}>No. {cnSeq(doc.number)}</span>}{' '}
               {doc && (
                 <Pill tone={DOC_STATUS_PILL[doc.status].tone}>{CN_STATUS_LABEL[doc.status]}</Pill>

@@ -9,7 +9,7 @@ describe('titleFor', () => {
     ['/plans/export', 'Shipping Plans'],
     ['/plans/new', 'Create Shipment'],
     ['/accounting', 'Accounting'],
-    ['/accounting/credit-notes', 'Chea Payments'],
+    ['/accounting/credit-notes', 'Broker Payments'],
     ['/accounting/tax-invoices', 'Tax Invoice'],
     ['/cutstock', 'CDC Master List'],
     ['/staff', 'Staff Management'],

@@ -7,6 +7,7 @@ import {
   PAYMENT_METHOD_LABEL,
   PAYMENT_METHODS,
   receiptInputSchema,
+  type AgencyCandidate,
   type BillingPackType,
   type BillingStatement,
   type ReceiptInput,
@@ -310,21 +311,34 @@ export function AgencyDisModal({
   const toast = useToast();
   const list = useAgencyCandidates(clientId, month, true);
   const open = useOpenAgencyLine(clientId);
-  const [declarationId, setDeclarationId] = useState('');
+  // A declaration (numbered or pending), or a shipment not declared yet.
+  const keyOf = (c: AgencyCandidate) => c.declarationId ?? `shipment:${c.shipmentId}`;
+  const [key, setKey] = useState('');
   const [date, setDate] = useState(monthDocDate(month));
-  const picked = list.data?.find((c) => c.declarationId === declarationId);
-  const pick = (id: string) => {
-    setDeclarationId(id);
+  const [declareDate, setDeclareDate] = useState('');
+  const picked = list.data?.find((c) => keyOf(c) === key);
+  // No declare no. yet: billed on an estimated declare date, numbered on the shipment later.
+  const pending = !!picked && !picked.declareNo;
+  const pick = (k: string) => {
+    setKey(k);
+    const c = list.data?.find((x) => keyOf(x) === k);
     // The shipping plan's Invoice / THC Date, when it falls in this month.
-    const thc = list.data?.find((c) => c.declarationId === id)?.thcDate;
-    if (thc?.startsWith(month)) setDate(thc);
+    if (c?.thcDate?.startsWith(month)) setDate(c.thcDate);
+    setDeclareDate(c && !c.declareNo ? (c.declareDate ?? '') : '');
   };
   const dateOk = date.startsWith(month);
+  // The estimate must fall in a month after the DIS.
+  const declareOk = !pending || (!!declareDate && declareDate.slice(0, 7) > month);
 
   const submit = async () => {
-    const r = await open.mutateAsync({ declarationId, date });
+    const r = await open.mutateAsync({
+      declarationId: picked?.declarationId ?? undefined,
+      shipmentId: picked?.declarationId ? undefined : picked?.shipmentId,
+      declareDate: pending ? declareDate : undefined,
+      date,
+    });
     toast(
-      `${picked?.declareNo ?? 'The shipment'}'s Invoice/THC DIS is numbered. Enter the THC, then issue.`,
+      `${picked?.declareNo ?? picked?.shipmentReference ?? 'The shipment'}'s Invoice/THC DIS is numbered. Enter the THC, then issue.`,
     );
     navigate(`/accounting/disbursements/new?recordId=${r.recordId}&back=${back}`);
   };
@@ -346,19 +360,24 @@ export function AgencyDisModal({
           <select
             id="ag-decl"
             className="form-field-box"
-            value={declarationId}
+            value={key}
             onChange={(e) => pick(e.target.value)}
           >
             <option value="">
               {list.isLoading
                 ? 'Loading…'
                 : list.data?.length
-                  ? 'Choose a shipment declared after this month'
-                  : 'No shipment declared after this month'}
+                  ? 'Choose a shipment declared after this month, or not yet'
+                  : 'No shipment declared after this month, or not yet'}
             </option>
             {list.data?.map((c) => (
-              <option key={c.declarationId} value={c.declarationId}>
-                {c.declareNo} · declared {fmtDate(c.declareDate)} · {c.hbl ?? c.shipmentReference}
+              <option key={keyOf(c)} value={keyOf(c)}>
+                {c.declareNo
+                  ? `${c.declareNo} · declared ${fmtDate(c.declareDate)}`
+                  : c.declareDate
+                    ? `Pending · est. ${fmtDate(c.declareDate)}`
+                    : 'Not declared yet'}{' '}
+                · {c.hbl ?? c.shipmentReference}
               </option>
             ))}
           </select>
@@ -375,10 +394,34 @@ export function AgencyDisModal({
           />
           {!dateOk && <FieldError message={`Pick a date in ${monthName(month)}`} />}
         </div>
+        {pending && (
+          <div className="form-field-group">
+            <label htmlFor="ag-declare">Estimated declare date</label>
+            <input
+              id="ag-declare"
+              type="date"
+              className="form-field-box"
+              value={declareDate}
+              onChange={(e) => setDeclareDate(e.target.value)}
+              aria-invalid={!declareOk}
+            />
+            {!declareOk && (
+              <FieldError
+                message={
+                  declareDate
+                    ? `Pick a date after ${monthName(month)}`
+                    : 'Enter the estimated declare date'
+                }
+              />
+            )}
+          </div>
+        )}
       </div>
       <p className={ui.dialogSub} style={{ marginTop: 14 }}>
         The DIS takes its number in {monthName(month)}&apos;s order. When the record summary is
         checked later, the THC stays off the services&apos; DIS.
+        {pending &&
+          ' No declare no. yet: the declaration is kept pending on the shipment with this estimated date; enter its number there when customs gives it.'}
       </p>
       <div className={ui.actions}>
         <button type="button" className="btn-cancel-shipment" onClick={onClose}>
@@ -387,7 +430,7 @@ export function AgencyDisModal({
         <button
           type="button"
           className="btn-create-submit"
-          disabled={!declarationId || !dateOk || open.isPending}
+          disabled={!picked || !dateOk || !declareOk || open.isPending}
           onClick={() => void submit()}
         >
           {open.isPending ? 'Creating…' : 'Create DIS'}

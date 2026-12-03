@@ -2,7 +2,6 @@ import { z } from 'zod';
 import {
   BILLING_DOC_STATUSES,
   CHEA_STATUSES,
-  CONTAINER_SIZES,
   CREDIT_NOTE_REF_TYPES,
   CREDIT_NOTE_REVIEW_STATUSES,
   DIRECTIONS,
@@ -23,7 +22,7 @@ const money = (allowEmpty = true) => decimal(2, { min: 0, allowEmpty }).transfor
 /* ------------------------------ Monthly ledger ------------------------------ */
 
 /**
- * A ledger row (Chea payment / Monthly Ledger). VAT, net profit and — unless given —
+ * A ledger row (broker payment / Monthly Ledger). VAT, net profit and — unless given —
  * commission, invoice date and exchange rate are computed by the server.
  */
 export const ledgerInputSchema = z.object({
@@ -283,11 +282,16 @@ const docBase = {
   clientId: z.string().uuid('Choose a client'),
   lines: z.array(billingLineInputSchema).min(1, 'Add at least one line'),
 };
-/** A container size from the list, or none (a blank choice clears it). */
+/**
+ * A container size from the list or typed with "+ Add New" (2X40HQ, 40HQ + 20GP…), stored in
+ * capitals; none clears it.
+ */
 const containerSize = z
-  .enum(CONTAINER_SIZES)
+  .string()
+  .trim()
+  .toUpperCase()
+  .max(30)
   .nullish()
-  .or(z.literal(''))
   .transform((v) => (v ? v : null));
 
 const shipmentFields = {
@@ -372,6 +376,8 @@ export const recordSummaryInputSchema = z.object({
   forwarderId: optUuid,
   portId: optUuid,
   declareNo: optText(30),
+  /** The shipping plan it was made for (set from the prefill). */
+  shipmentId: optUuid,
   summaryDate: isoDate,
   quantityText: optText(60),
   refType: z

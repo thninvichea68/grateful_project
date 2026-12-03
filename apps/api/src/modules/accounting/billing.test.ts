@@ -82,7 +82,7 @@ async function shipment(
     body: { declarationId: ship.body.declarations[0].id, ...o.ledger },
   });
   if (rec.status !== 201) throw new Error(JSON.stringify(rec.body));
-  // Unless its numbers were typed (the Excel history), accounting approves its Chea payment,
+  // Unless its numbers were typed (the Excel history), accounting approves its broker payment,
   // which gives it its INV / DIS / DN numbers.
   if (!o.ledger?.invNo) {
     const declarationId = ship.body.declarations[0].id as string;
@@ -450,6 +450,34 @@ describe('client billing: a client month', () => {
     await setVattin('L001-999999999');
     expect(await vattinOf('tax-invoices', inv.id)).toBe('L001-999999999');
     expect(await vattinOf('disbursements', dis.id)).toBe('L001-999999999');
+
+    // So do a new name, Khmer name and address, on the debit note too.
+    const dn = await issued('debit-notes', recordId);
+    const moved = await request(app)
+      .patch(`/api/v1/clients/${b.jr.id}`)
+      .set(await as('ADMIN'))
+      .send({
+        legalName: 'JR Apparel New Co., Ltd',
+        legalNameKm: 'ជេអរ ថ្មី',
+        address: '#5B NEW ST',
+      });
+    expect(moved.status).toBe(200);
+    const header = async (type: string, id: string) =>
+      (await acc('get', `/docs/${type}/${id}`)).body.header;
+    for (const [type, id] of [
+      ['tax-invoices', inv.id],
+      ['disbursements', dis.id],
+    ])
+      expect(await header(type!, id!)).toMatchObject({
+        customerNameEn: 'JR APPAREL NEW CO., LTD',
+        customerNameKm: 'ជេអរ ថ្មី',
+        customerAddress: '#5B NEW ST',
+        customerVattin: 'L001-999999999',
+      });
+    expect(await header('debit-notes', dn.id)).toMatchObject({
+      billTo: 'JR APPAREL NEW CO., LTD',
+      address: '#5B NEW ST',
+    });
   });
 });
 

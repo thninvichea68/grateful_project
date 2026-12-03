@@ -197,6 +197,17 @@
   color: var(--accent-primary);
 }
 
+/* "No declare no. yet" banner: the declare no. box and its Save button. */
+.declareRow {
+  display: flex;
+  gap: 8px;
+  margin-top: 10px;
+}
+.declareRow input {
+  flex: 1;
+  max-width: 220px;
+}
+
 @media (max-width: 1400px) {
   .grid3 {
     grid-template-columns: repeat(2, minmax(0, 1fr));

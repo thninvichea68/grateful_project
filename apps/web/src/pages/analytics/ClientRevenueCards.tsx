@@ -204,7 +204,7 @@ function ClientCard({ r, link }: { r: ClientRevenueRow; link: string }) {
         </span>
         <span className={s.dot} aria-hidden="true" />
         <span data-warn={r.unpaid > 0 || undefined} className={s.unpaid}>
-          {r.unpaid} unpaid (Chea)
+          {r.unpaid} unpaid (broker)
         </span>
         {r.unbilled > 0 && (
           <>

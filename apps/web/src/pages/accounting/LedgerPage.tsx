@@ -41,7 +41,7 @@ const COLUMNS: {
   align?: 'right';
   format?: (v: string) => string;
 }[] = [
-  { key: 'chea', label: 'Chea Payment', format: (v) => CHEA_LABEL[v] ?? v },
+  { key: 'chea', label: 'Broker Payment', format: (v) => CHEA_LABEL[v] ?? v },
   { key: 'portNo', label: 'Port Number' },
   { key: 'portCode', label: 'Port Code' },
   { key: 'portName', label: 'Port Name' },
@@ -196,7 +196,7 @@ export function LedgerPage() {
             className={ui.input}
             value={q.cheaStatus ?? ''}
             onChange={(e) => set('chea', e.target.value)}
-            aria-label="Chea payment"
+            aria-label="Broker payment"
           >
             <option value="">Paid &amp; unpaid</option>
             <option value="UNPAID">Unpaid</option>
@@ -260,7 +260,7 @@ export function LedgerPage() {
               tooltip="(INV + DIS + DN) − (Clear fee + THC + CM + Other)"
             />
             <StatTile
-              label="Unpaid (Chea)"
+              label="Unpaid (broker)"
               value={t.unpaid}
               tone={t.unpaid > 0 ? 'warning' : undefined}
               pressed={q.cheaStatus === 'UNPAID'}

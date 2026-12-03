@@ -79,7 +79,8 @@ interface LedgerPart {
   kind: 'SERVICE' | 'AGENCY';
   separable: boolean;
   invDate: string;
-  declareNo: string;
+  /** Null while customs has not numbered the declaration (approved summary, pending). */
+  declareNo: string | null;
   shipmentId: string;
   shipmentReference: string;
   direction: 'IMPORT' | 'EXPORT';
@@ -96,7 +97,7 @@ interface LedgerPart {
   vat: string;
   disTotal: string;
   dnTotal: string;
-  /** Approved through Chea Payments: its numbers are for documents made here, not typed ones. */
+  /** Approved through Broker Payments: its numbers are for documents made here, not typed ones. */
   fromChea: boolean;
 }
 interface DocPart extends BillingDocSlot {
@@ -499,7 +500,7 @@ const DOC_TABLE: Record<BillingPackType, string> = {
  * A record summary checked in Expense to Clients: the shipment's Tax Invoice, Disbursement and
  * Debit Note drafts are made for it, filled from the ledger and the summary's lines, so nobody
  * has to press "Create draft". A type the shipment already has (draft or issued), one with
- * nothing to bill, or one whose number the ledger hasn't given yet (Chea payment not checked:
+ * nothing to bill, or one whose number the ledger hasn't given yet (broker payment not checked:
  * its draft is made when it is) is left alone. Nothing without a checked record summary.
  */
 export async function autoDraftsFor(recordId: string, req: Request): Promise<string[]> {

@@ -155,6 +155,8 @@ function statementSheet(
   const n = split ? 8 : inv ? 7 : 6;
   // The last column before the amounts (REF).
   const refCol = inv ? 5 : 4;
+  // About how many 8.5pt characters fit on one line of the REF column.
+  const refChars = Math.floor((split ? 140 : inv ? 200 : 250) / 6.5);
   const ALL: [number, number] = [1, n];
   // Printed for checking before the documents are issued.
   stamp(ws, 1, n, st.drafts > 0 ? 'DRAFT' : 'ISSUED');
@@ -169,8 +171,8 @@ function statementSheet(
   r += 4;
 
   // Bill to: the name in bold over the address, in the left 62%.
-  const name = (pack.client.legalName ?? pack.client.name).toUpperCase();
-  const address = (pack.client.address ?? '').toUpperCase();
+  const name = `CUSTOMER: ${(pack.client.legalName ?? pack.client.name).toUpperCase()}`;
+  const address = pack.client.address ? `ADDRESS: ${pack.client.address.toUpperCase()}` : '';
   const span: [number, number] = [1, refCol];
   put(ws, r, span, name, f(EN, 9, { bold: true }));
   height(ws, r, 14);
@@ -200,8 +202,18 @@ function statementSheet(
     const docs = inv ? [l.invNo || 'NON', l.disNo ?? ''] : [l.dnNo ?? ''];
     const values = [i + 1, dateCell(l.date), ...docs, l.ref ?? 'NON', ...(split ? [] : ['USD'])];
     values.forEach((v, j) =>
-      put(ws, r, [j + 1, j + 1], v, cell, 'center', j === 1 ? { numFmt: 'dd\\-mmm\\-yyyy' } : {}),
+      put(
+        ws,
+        r,
+        [j + 1, j + 1],
+        v,
+        cell,
+        'center',
+        j === 1 ? { numFmt: 'dd\\-mmm\\-yyyy' } : j === refCol - 1 ? { wrap: true } : {},
+      ),
     );
+    // A long REF (a monthly-fee debit note's list of services) wraps onto more lines.
+    const rowHeight = 12 * Math.max(1, Math.ceil(String(l.ref ?? '').length / refChars)) + 2;
     // Linked to the documents' sheets when they are in the workbook.
     const linked = (no: string | null, value: string | null) => {
       const ref = no ? totals.get(no) : undefined;
@@ -225,7 +237,7 @@ function statementSheet(
         },
       );
       sides(r);
-      height(ws, r, 14);
+      height(ws, r, rowHeight);
       r += 1;
       return;
     }
@@ -237,7 +249,7 @@ function statementSheet(
         : num(l.amount);
     put(ws, r, [n, n], amount, cell, 'right', { numFmt: MONEY3 });
     sides(r);
-    height(ws, r, 14);
+    height(ws, r, rowHeight);
     r += 1;
   });
   height(ws, r, 9);
@@ -257,6 +269,8 @@ function statementSheet(
     } as never,
     bold,
   );
+  // "USD" just before the balance: in the Currency column, or at the right of Amount Dis (JR).
+  put(ws, r, [n - 1, n - 1], 'USD', bold, split ? 'right' : 'center');
   put(
     ws,
     r,
@@ -288,6 +302,8 @@ const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct
 const receiptDate = (iso: string) =>
   `${iso.slice(8, 10)}-${MON[Number(iso.slice(5, 7)) - 1]}-${iso.slice(2, 4)}`;
 const PT_PER_MM = 72 / 25.4;
+/** The invoices receipt's letterhead rows (22 + 20 + 14 + 16 pt), which the DN receipt has not. */
+const LETTERHEAD_PT = 72;
 
 /** Two A5-landscape receipts to each A4 page, a dashed line between them, as printed. */
 function receiptSheet(wb: Workbook, receipts: ReceiptView[], c: CompanyInfo, logo: string | null) {
@@ -299,8 +315,17 @@ function receiptSheet(wb: Workbook, receipts: ReceiptView[], c: CompanyInfo, log
   receipts.forEach((rc, i) => {
     const start = r;
     r = receiptBlock(wb, ws, r, rc, c, logo);
-    // Each receipt is 148 mm tall: fill to that, less the padding between the two.
-    fillBlock(ws, start, r, (148 - 15) * PT_PER_MM);
+    // Each receipt is 148 mm tall, less the padding between the two. The signing space
+    // (the row over "Authorized Signature") takes what is spare, room for the stamp, so the
+    // signature sits near the foot as printed; a 3 mm row is left under it.
+    const total = (148 - 15) * PT_PER_MM;
+    let used = 0;
+    for (let row = start; row < r; row++) used += ws.getRow(row).height ?? 15;
+    const sign = ws.getRow(r - 2);
+    // The DN receipt has no letterhead (72 pt): it keeps the invoices receipt's signing space.
+    const spare = total - used - 3 * PT_PER_MM - (rc.kind === 'DEBIT_NOTE' ? LETTERHEAD_PT : 0);
+    if (spare > 0) height(ws, r - 2, Math.min(409, (sign.height ?? 15) + spare));
+    fillBlock(ws, start, r, total);
     r += 1;
     if (i % 2 === 0 && i < receipts.length - 1) {
       // The 7 mm under this receipt, the dashed line, the 8 mm over the next.
@@ -414,14 +439,7 @@ function receiptBlock(
   put(ws, r, [6, 7], 'Received by:', t9, 'right', { indent: 2 });
   height(ws, r, 14);
   height(ws, r + 1, 34 * PT_PER_MM - 28);
-  put(
-    ws,
-    r + 2,
-    [6, 7],
-    'Authorized Signature',
-    rc.kind !== 'DEBIT_NOTE' ? f(EN, 9, { underline: true }) : f(EN, 9, { bold: true }),
-    'right',
-  );
+  put(ws, r + 2, [6, 7], 'Authorized Signature', f(EN, 9, { bold: true }), 'right');
   height(ws, r + 2, 14);
   return r + 3;
 }

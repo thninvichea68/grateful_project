@@ -73,7 +73,7 @@ describe('Sidebar', () => {
       'Follow Up',
       'Monthly',
       'Invoice to Clients',
-      'Chea Payments',
+      'Broker Payments',
       'Expense to Clients',
       'Payroll',
       'MIH',
@@ -120,7 +120,7 @@ describe('Sidebar', () => {
 
   it('leaves the Operations tools Credit Note and Record Summary out for Accountants', () => {
     renderAs('ACCOUNTANT');
-    expect(links()).toContain('Chea Payments');
+    expect(links()).toContain('Broker Payments');
     expect(links()).not.toContain('Credit Note');
     expect(links()).not.toContain('Record Summary');
   });

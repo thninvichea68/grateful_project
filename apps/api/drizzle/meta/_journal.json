@@ -512,6 +512,69 @@
       "when": 1795783282607,
       "tag": "0072_air_flight_date_atd",
       "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "7",
+      "when": 1796011303019,
+      "tag": "0073_record_summary_shipment",
+      "breakpoints": true
+    },
+    {
+      "idx": 74,
+      "version": "7",
+      "when": 1796011304019,
+      "tag": "0074_container_units_full",
+      "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "7",
+      "when": 1796014333917,
+      "tag": "0075_doc_container_size_text",
+      "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "7",
+      "when": 1796014334917,
+      "tag": "0076_dis_hbl_line_first",
+      "breakpoints": true
+    },
+    {
+      "idx": 77,
+      "version": "7",
+      "when": 1796014335917,
+      "tag": "0077_dn_lines_a_to_z",
+      "breakpoints": true
+    },
+    {
+      "idx": 78,
+      "version": "7",
+      "when": 1796014336917,
+      "tag": "0078_dn_eqmc_after_apply_co",
+      "breakpoints": true
+    },
+    {
+      "idx": 79,
+      "version": "7",
+      "when": 1796014337917,
+      "tag": "0079_dn_lines_summary_order",
+      "breakpoints": true
+    },
+    {
+      "idx": 80,
+      "version": "7",
+      "when": 1796014338917,
+      "tag": "0080_export_dn_trucking_first",
+      "breakpoints": true
+    },
+    {
+      "idx": 81,
+      "version": "7",
+      "when": 1796014339917,
+      "tag": "0081_dn_increase_trucking_last",
+      "breakpoints": true
     }
   ]
 }
