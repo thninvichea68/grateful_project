@@ -259,7 +259,6 @@ function Editor({
     setValue,
     getValues,
     handleSubmit,
-    setValue,
     formState: { errors, isDirty },
   } = useForm<Values>({
     resolver: formResolver(BILLING_DOC_SCHEMAS[type]) as never,

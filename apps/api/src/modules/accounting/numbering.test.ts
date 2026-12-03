@@ -1121,7 +1121,7 @@ describe('the agency invoice / THC paid in another month than the declaration', 
         body: { reviewStatus: 'CHECKED' },
       });
       if (res.status !== 200) throw new Error(JSON.stringify(res.body));
-      return (await doc('record-summaries', rs.body.id)) as {
+      return (await acc('get', `/docs/record-summaries/${rs.body.id}`)).body as {
         accountingRecordId: string;
         header: Record<string, string | null>;
       };
