@@ -1,7 +1,7 @@
 import { useEffect, type ReactNode } from 'react';
 import { useParams } from 'react-router-dom';
-import { BILLING_DOC_TYPES, type BillingDoc, type BillingDocType } from '@gs/shared';
-import { useCompany, useDoc, type CompanyInfo } from '../../features/accounting';
+import { BILLING_DOC_TYPES, containerUnit, type BillingDoc, type BillingDocType } from '@gs/shared';
+import { khmerAddressLine, useCompany, useDoc, type CompanyInfo } from '../../features/accounting';
 import { useLookups } from '../../features/hooks';
 import s from './print.module.css';
 import cn from './creditNote.module.css';
@@ -76,7 +76,7 @@ export function CompanyHead({ c, khmer = true }: { c: CompanyInfo; khmer?: boole
         <div className={s.companyMeta}>
           <span className={s.km}>លេខអត្តសញ្ញាណកម្ម អតប</span> (VATTIN) : {c.vattin}
         </div>
-        {khmer && <div className={`${s.companyMeta} ${s.km}`}>អាស័យដ្ឋាន : {c.addressKm}</div>}
+        {khmer && <div className={`${s.companyMeta} ${s.km}`}>{khmerAddressLine(c.addressKm)}</div>}
         <div className={s.companyMeta}>{c.addressEn}</div>
         <div className={s.companyMeta}>
           <span className={s.km}>លេខទូរស័ព្ទ</span>: {c.phone}
@@ -103,10 +103,7 @@ const plain = (v: string | number | null | undefined) =>
  * printed sheet and the Excel export so both always show the same thing.
  */
 export function creditNoteHeader(d: BillingDoc, portName: string | undefined) {
-  const refLabel =
-    { BILL_NO: 'BL NO', HAWB_NO: 'HAWB NO' }[
-      h(d, 'refType') as 'BILL_NO'
-    ] ?? 'REF';
+  const refLabel = { BILL_NO: 'BL NO', HAWB_NO: 'HAWB NO' }[h(d, 'refType') as 'BILL_NO'] ?? 'REF';
   const left: [string, string][] = [
     ['BILL TO:', h(d, 'billTo')],
     ['ADDRESS:', h(d, 'address')],
@@ -175,7 +172,7 @@ export function CreditNote({ d }: { d: BillingDoc }) {
               <td className={cn.c}>{i + 1}</td>
               <td>{l.description}</td>
               <td className={cn.c}>{plain(l.qty)}</td>
-              <td className={cn.c}>{l.unit}</td>
+              <td className={cn.c}>{containerUnit(l.unit ?? '')}</td>
               <td className={cn.r}>{money(l.unitPrice)}</td>
               <td className={cn.r}>{money(l.subtotal)}</td>
               <td>{l.mark}</td>
@@ -217,7 +214,10 @@ export function recordSummaryHeader(
     ['PORT:', (port ?? '').toUpperCase()],
     ['DEBIT NOTE NO:', h(d, 'dnNo')],
     ['QUANTITY:', h(d, 'quantityText')],
-    ['CTNR NO:', `${h(d, 'containerNo')}${size ? ` (${size.replace(/^(\d+)/, "$1' ")})` : ''}`],
+    // By air the flight, as on the bills: the number typed, else the shipping plan's.
+    h(d, 'transportMode') === 'AIR'
+      ? ['FLIGHT NO:', (h(d, 'containerNo') || h(d, 'flightNo')).toUpperCase()]
+      : ['CTNR NO:', `${h(d, 'containerNo')}${size ? ` (${size})` : ''}`],
     [
       // Older summaries have no type: by air the number is the HAWB.
       (h(d, 'refType') || (h(d, 'transportMode') === 'AIR' ? 'HAWB_NO' : 'BILL_NO')) === 'HAWB_NO'
@@ -289,7 +289,7 @@ export function RecordSummary({ d, c }: { d: BillingDoc; c: CompanyInfo }) {
               <td className={rs.c}>{i + 1}</td>
               <td>{l.description}</td>
               <td className={rs.c}>{plain(l.qty)}</td>
-              <td className={rs.c}>{l.unit}</td>
+              <td className={rs.c}>{containerUnit(l.unit ?? '')}</td>
               <td className={rs.r}>{amount(l.unitPrice)}</td>
               <td className={rs.r}>{amount(l.subtotal)}</td>
               <td className={rs.c}>{l.mark}</td>

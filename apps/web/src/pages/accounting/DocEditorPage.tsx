@@ -51,6 +51,7 @@ import {
   taxInvoiceServiceChoices,
   taxInvoiceServiceDescription,
 } from './taxInvoiceService';
+import { ContainerSizeSelect } from './ContainerSizeSelect';
 
 /** The three shipment documents: numbered from the Monthly Ledger, dated from clearance. */
 const SHIPMENT_DOCS = ['tax-invoices', 'disbursements', 'debit-notes'] as const;
@@ -202,6 +203,8 @@ export function initialValues(
     header.direction ||= 'IMPORT';
     header.transportMode ||= 'SEA';
     header.loadType ||= 'FCL';
+    // Not on the form: the shipping plan it was made for (approval opens its ledger row).
+    header.shipmentId = str((doc?.header ?? prefill)?.shipmentId);
   }
   const lines = (doc?.lines ?? (prefill?.lines as Values['lines'] | undefined) ?? []).map((l) => ({
     description: str(l.description),
@@ -256,6 +259,7 @@ function Editor({
     setValue,
     getValues,
     handleSubmit,
+    setValue,
     formState: { errors, isDirty },
   } = useForm<Values>({
     resolver: formResolver(BILLING_DOC_SCHEMAS[type]) as never,
@@ -269,6 +273,8 @@ function Editor({
   const watched = useWatch({ control, name: 'lines' });
   const rate = useWatch({ control, name: 'exchangeRate' }) as unknown as string | undefined;
   const docDate = useWatch({ control, name: cfg.dateField }) as unknown as string | undefined;
+  const containerSize = useWatch({ control, name: 'containerSize' }) as unknown as
+    string | undefined;
   // The percent in force on the document's date (Settings → Tax Management); a saved
   // document keeps its own while its date stays.
   const vatPercent = useDocVatPercent(
@@ -429,7 +435,13 @@ function Editor({
         <label htmlFor={`d-${f.name}`} title={f.label}>
           {f.label}
         </label>
-        {f.type === 'select' ? (
+        {f.name === 'containerSize' ? (
+          <ContainerSizeSelect
+            id={`d-${f.name}`}
+            value={containerSize}
+            onChange={(v) => setValue(f.name, v as never, { shouldDirty: true })}
+          />
+        ) : f.type === 'select' ? (
           <select id={`d-${f.name}`} className="form-select-box" {...register(f.name)}>
             <option value="">—</option>
             {lookups.data &&

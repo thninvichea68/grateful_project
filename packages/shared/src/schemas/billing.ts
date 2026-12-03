@@ -47,17 +47,35 @@ export const billingIssueInputSchema = z.object({ month });
  * billed on a DIS of its own dated `date` (the month it was paid). The tax invoice, the other
  * disbursements and the debit note follow in the declare month.
  */
-export const agencyLineInputSchema = z.object({
-  declarationId: z.string().uuid(),
-  date: isoDate,
-});
+export const agencyLineInputSchema = z
+  .object({
+    /** A declaration, numbered or still pending. */
+    declarationId: z.string().uuid().optional(),
+    /** Or a shipment not declared yet: a pending declaration is opened on `declareDate`. */
+    shipmentId: z.string().uuid().optional(),
+    /** The estimated declare date of a declaration with no number yet. */
+    declareDate: isoDate.optional(),
+    date: isoDate,
+  })
+  .refine((v) => !!(v.declarationId || v.shipmentId), {
+    message: 'Choose a shipment',
+    path: ['declarationId'],
+  })
+  .refine((v) => !!(v.declarationId || v.declareDate), {
+    message: 'Enter the estimated declare date',
+    path: ['declareDate'],
+  });
 export type AgencyLineInput = z.input<typeof agencyLineInputSchema>;
 
 /** A declaration that can have its agency invoice / THC billed in an earlier month. */
 export interface AgencyCandidate {
-  declarationId: string;
-  declareNo: string;
-  declareDate: string;
+  /** Null: the shipment is not declared yet (an estimated declare date is asked for). */
+  declarationId: string | null;
+  shipmentId: string;
+  /** Null while customs has not numbered the declaration (pending). */
+  declareNo: string | null;
+  /** The declare date, an estimate while the number is pending; null when not declared. */
+  declareDate: string | null;
   shipmentReference: string;
   hbl: string | null;
   /** The shipping plan's Invoice / THC Date. */
@@ -147,7 +165,8 @@ export interface BillingShipmentRow {
    */
   separable: boolean;
   invDate: string;
-  declareNo: string;
+  /** Null while customs has not numbered the declaration (approved summary, pending). */
+  declareNo: string | null;
   shipmentId: string;
   shipmentReference: string;
   direction: Direction;

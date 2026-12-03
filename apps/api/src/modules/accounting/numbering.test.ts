@@ -44,7 +44,7 @@ async function acc(
 
 /**
  * A shipment with one declaration. Unless `approve` is false, the broker submits its Credit
- * Noted and accounting checks it in Chea Payments: that puts it in the Monthly Ledger and
+ * Noted and accounting checks it in Broker Payments: that puts it in the Monthly Ledger and
  * gives it its INV / DIS / DN numbers.
  */
 async function shipment(
@@ -241,7 +241,7 @@ describe('document lists', () => {
 });
 
 describe('numbers on approval', () => {
-  it('Checked in Chea Payments: into the Monthly Ledger with INV, DIS and DN numbers', async () => {
+  it('Checked in Broker Payments: into the Monthly Ledger with INV, DIS and DN numbers', async () => {
     const s = await shipment(b.jr.id, 'E 10', '2026-10-07', { approve: false });
     // Submitted but not approved: not in the ledger yet.
     expect((await acc('get', '/ledger')).body.data).toHaveLength(0);
@@ -443,7 +443,7 @@ describe('deleting an issued invoice', () => {
       { kind: 'DIS', number: 'DIS001', kept: false },
       { kind: 'DN', number: 'JR2610001', kept: true },
     ]);
-    // Not invoiced again: no numbers, no documents, Chea payment back to Unchecked.
+    // Not invoiced again: no numbers, no documents, broker payment back to Unchecked.
     expect(await a.row()).toMatchObject({
       invNo: null,
       disNo: null,
@@ -589,6 +589,20 @@ describe('a shipment approved late with an earlier INV date', () => {
       body: { declarationId: a.declarationId, invDate: '2026-10-30' },
     });
     expect((await c.row()).disNo).toBe('DIS001');
+  });
+
+  it('documents of the same date follow their declare dates', async () => {
+    const later = await shipment(b.jr.id, 'E 75', '2026-10-28'); // → 29 Oct
+    expect(await numbersOf(later)).toEqual(['GS26-001', 'DIS001', 'JR2610001']);
+    // Declared a day earlier, issued the same 29 Oct: it goes first, the other moves down.
+    const earlier = await shipment(b.jr.id, 'E 76', '2026-10-27', { approve: false });
+    await acc('post', '/ledger', {
+      body: { declarationId: earlier.declarationId, invDate: '2026-10-29' },
+    });
+    await earlier.check();
+    expect((await earlier.row()).invDate).toBe('2026-10-29');
+    expect(await numbersOf(earlier)).toEqual(['GS26-001', 'DIS001', 'JR2610001']);
+    expect(await numbersOf(later)).toEqual(['GS26-002', 'DIS002', 'JR2610002']);
   });
 
   it('a corrected date moves the shipment’s other documents with it', async () => {
@@ -1002,6 +1016,161 @@ describe('the agency invoice / THC paid in another month than the declaration', 
         dnTotal: '35.00',
       },
     ]);
+  });
+
+  it('"+ Invoice/THC DIS" for a shipment with no declare no. yet: an estimated declare date, the number later', async () => {
+    await shipment(b.jr.id, 'E 440', '2026-10-20');
+    const payload = {
+      clientId: b.jr.id,
+      direction: 'IMPORT',
+      transportMode: 'SEA',
+      loadType: 'FCL',
+      clearancePortId: b.port.id,
+      destinationCountryIso2: 'US',
+      etd: '2026-10-25',
+      containers: [{ containerNo: 'CXDU0000441', size: '40HQ' }],
+      declarations: [],
+    };
+    const ship = await request(app)
+      .post('/api/v1/shipments')
+      .set(await as('ADMIN'))
+      .send(payload);
+    expect(ship.status).toBe(201);
+    const cands = (
+      await acc('get', `/billing/${b.jr.id}/agency-candidates`, { query: { month: '2026-10' } })
+    ).body as { declarationId: string | null; shipmentId: string; declareNo: string | null }[];
+    expect(cands.find((c) => c.shipmentId === ship.body.id)).toMatchObject({
+      declarationId: null,
+      declareNo: null,
+    });
+
+    // The estimated declare date is required, in a month after the DIS.
+    const none = await acc('post', `/billing/${b.jr.id}/agency`, {
+      body: { shipmentId: ship.body.id, date: '2026-10-30' },
+    });
+    expect(none.status).not.toBe(201);
+    const same = await acc('post', `/billing/${b.jr.id}/agency`, {
+      body: { shipmentId: ship.body.id, declareDate: '2026-10-31', date: '2026-10-30' },
+    });
+    expect(same.status).toBe(422);
+    const opened = await acc('post', `/billing/${b.jr.id}/agency`, {
+      body: { shipmentId: ship.body.id, declareDate: '2026-11-05', date: '2026-10-30' },
+    });
+    expect(opened.status).toBe(201);
+
+    // The shipment now has a pending declaration on the estimate; the agency row its DIS no.
+    const saved = (
+      await request(app)
+        .get(`/api/v1/shipments/${ship.body.id}`)
+        .set(await as('ADMIN'))
+    ).body;
+    expect(saved.declarations).toMatchObject([{ declareNo: null, declareDate: '2026-11-05' }]);
+    const agency = (await ledgerOf('2026-10')).find((r) => r.id === opened.body.recordId);
+    expect(agency).toMatchObject({ kind: 'AGENCY', declareNo: null, disNo: 'DIS002' });
+    expect(
+      (
+        await acc('get', `/billing/${b.jr.id}/agency-candidates`, { query: { month: '2026-10' } })
+      ).body.some((c: { shipmentId: string }) => c.shipmentId === ship.body.id),
+    ).toBe(false);
+
+    // Customs numbers it: entered on the shipment, it reaches the agency row.
+    const numbered = await request(app)
+      .put(`/api/v1/shipments/${ship.body.id}`)
+      .set(await as('ADMIN'))
+      .send({
+        ...payload,
+        declarations: [
+          {
+            id: saved.declarations[0].id,
+            declareNo: 'I 441',
+            declareDate: '2026-11-06',
+            portId: b.port.id,
+          },
+        ],
+      });
+    expect(numbered.status).toBe(200);
+    expect((await ledgerOf('2026-10')).find((r) => r.id === opened.body.recordId)).toMatchObject({
+      declareNo: 'I 441',
+      disNo: 'DIS002',
+    });
+  });
+
+  it('two record summaries: the THC alone takes a DIS only, the services INV / DIS / DN', async () => {
+    await shipment(b.jr.id, 'E 430', '2026-10-20');
+    const s = await shipment(b.jr.id, 'I 431', '2026-11-02', { approve: false });
+    const agency = await acc('post', `/billing/${b.jr.id}/agency`, {
+      body: { declarationId: s.declarationId, date: '2026-10-30' },
+    });
+    expect(agency.status).toBe(201);
+    const service = await acc('post', '/ledger', { body: { declarationId: s.declarationId } });
+    expect(service.status).toBe(201);
+    const line = (description: string, unitPrice: string, mark = '') => ({
+      description,
+      qty: '1',
+      unit: 'SHIP',
+      unitPrice,
+      mark,
+    });
+    const submit = async (recordId: string, lines: ReturnType<typeof line>[]) => {
+      const pre = (await acc('get', '/docs/record-summaries/prefill', { query: { recordId } }))
+        .body;
+      const rs = await acc('post', '/docs/record-summaries', { body: { ...pre, lines } });
+      if (rs.status !== 201) throw new Error(JSON.stringify(rs.body));
+      await acc('post', `/docs/record-summaries/${rs.body.id}/issue`);
+      const res = await acc('patch', `/docs/record-summaries/${rs.body.id}/review`, {
+        body: { reviewStatus: 'CHECKED' },
+      });
+      if (res.status !== 200) throw new Error(JSON.stringify(res.body));
+      return (await doc('record-summaries', rs.body.id)) as {
+        accountingRecordId: string;
+        header: Record<string, string | null>;
+      };
+    };
+
+    // The THC alone, started from the shipment's own row: it goes on the Invoice/THC row.
+    const thc = await submit(service.body.id, [line('THC FEE', '472', 'Receipt')]);
+    expect(thc.accountingRecordId).toBe(agency.body.recordId);
+    expect(thc.header).toMatchObject({
+      invNo: null,
+      disNo: 'DIS002',
+      dnNo: null,
+      agencyThc: 'true',
+    });
+    expect(await ledgerOf('2026-10')).toMatchObject([
+      { declareNo: 'E 430' },
+      {
+        kind: 'AGENCY',
+        disNo: 'DIS002',
+        invNo: null,
+        dnNo: null,
+        thc: '472.00',
+        disTotal: '472.00',
+      },
+    ]);
+
+    // The services, even when started from the Invoice/THC row: on the shipment's own row.
+    const svc = await submit(agency.body.recordId, [
+      line('IMPORT PROCESSING FEE', '180', 'VAT 10%'),
+      line('THC FEE', '0', 'Receipt'),
+      line('CUSTOMS PROCESSING FEE', '18.75', 'Receipt'),
+      line('HANDLING FEE', '35'),
+    ]);
+    expect(svc.accountingRecordId).toBe(service.body.id);
+    expect(svc.header.agencyThc).toBeUndefined();
+    expect(await ledgerOf('2026-11')).toMatchObject([
+      {
+        kind: 'SERVICE',
+        declareNo: 'I 431',
+        invNo: 'GS26-002',
+        disNo: 'DIS003',
+        dnNo: 'JR2611001',
+        thc: '0.00',
+        disTotal: '18.75',
+        dnTotal: '35.00',
+      },
+    ]);
+    // The Invoice/THC row keeps its own summary's amounts.
+    expect((await ledgerOf('2026-10'))[1]).toMatchObject({ disNo: 'DIS002', disTotal: '472.00' });
   });
 
   it('a DIS issued before the declare month goes to a row of its own in that month', async () => {

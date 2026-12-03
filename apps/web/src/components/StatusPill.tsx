@@ -17,7 +17,7 @@ export function ShipmentStatusPill({ status }: { status: ShipmentStatus }) {
 }
 
 /**
- * A ledger row's Chea payment: Paid, Unpaid, Awaiting check (credit note not checked yet), or
+ * A ledger row's broker payment: Paid, Unpaid, Awaiting check (credit note not checked yet), or
  * N/A when it has no clear fee.
  */
 export function CheaPill({ status }: { status: CheaPaymentStatus | undefined }) {

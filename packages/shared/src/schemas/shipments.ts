@@ -407,7 +407,9 @@ export const shipmentInputSchema = z
     dup(s.containers, (c) => c.containerNo, 'containers', 'Container');
     dup(s.invoices, (i) => i.invoiceNo, 'invoices', 'Invoice');
     s.declarations.forEach((d, i) => {
-      if (!d.declareNo && s.transportMode !== 'AIR')
+      // A saved one may stay pending: accounting approved its record summary before customs
+      // numbered it (the Monthly Ledger row waits for the number).
+      if (!d.declareNo && s.transportMode !== 'AIR' && !d.id)
         ctx.addIssue({
           code: 'custom',
           path: ['declarations', i, 'declareNo'],

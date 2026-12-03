@@ -8,7 +8,7 @@ import {
   type BillingDocType,
 } from '@gs/shared';
 import { Fragment, useLayoutEffect, useRef, type ReactNode } from 'react';
-import type { CompanyInfo } from '../../features/accounting';
+import { khmerAddressLine, type CompanyInfo } from '../../features/accounting';
 import { taxInvoiceServiceDescription } from '../accounting/taxInvoiceService';
 import './printFonts';
 import s from './print.module.css';
@@ -86,6 +86,8 @@ const cbm = (v: string) =>
  * CTNR NO: …, or FLIGHT NO: … for a shipment by air: what the document's Container No. holds,
  * else the shipment's flight no.
  */
+/** The house bill's label: HAWB (house air waybill) by air, else HBL. */
+const blLabel = (d: BillingDoc) => (h(d, 'transportMode') === 'AIR' ? 'HAWB' : 'HBL');
 const ctnrLine = (d: BillingDoc) =>
   h(d, 'transportMode') === 'AIR'
     ? `FLIGHT NO: ${(h(d, 'containerNo') || h(d, 'flightNo')).toUpperCase()}`
@@ -118,7 +120,7 @@ const shipRight = (d: BillingDoc): Pair[] => {
 const shipLeft = (d: BillingDoc): Pair[] => [
   ['SHIPPER', h(d, 'shipper')],
   ['CONSIGNEE', h(d, 'consignee')],
-  ['HBL', h(d, 'hbl')],
+  [blLabel(d), h(d, 'hbl')],
   ['QUANTITY', pkgs(d)],
 ];
 
@@ -247,7 +249,7 @@ export function Masthead({ c, compact = false }: { c: CompanyInfo; compact?: boo
       <div className={p.companyEn}>{c.nameEn}</div>
       <div className={p.vattin}>លេខអត្តសញ្ញាណកម្ម អតប (VATTIN) : {c.vattin}</div>
       <div className={p.address}>
-        អាស័យដ្ឋាន : {c.addressKm}
+        {khmerAddressLine(c.addressKm)}
         <br />
         លេខទូរស័ព្ទ: {c.phone}
       </div>
@@ -331,22 +333,21 @@ export function TaxOrDisbursement({ d, c, tax }: { d: BillingDoc; c: CompanyInfo
             </div>
             <div className={p.ship}>SHIPPER: {h(d, 'shipper')}</div>
             <div className={p.ship}>CONSIGNEE: {h(d, 'consignee')}</div>
-            <div className={p.ship}>HBL: {h(d, 'hbl')}</div>
+            <div className={p.ship}>
+              {blLabel(d)}: {h(d, 'hbl')}
+            </div>
             <div className={p.ship}>QUANTITY: {pkgs(d)}</div>
           </div>
           <div className={p.metaRight}>
-            <div>
+            {/* Labels in one column, so the number and the date start at the same place. */}
+            <div className={p.noDate}>
               <span className={p.metaLbl}>
                 {tax ? 'លេខវិក្កយបត្រ / Invoice No:' : 'លេខវិក្កយបត្រ / DIS-No:'}
-              </span>{' '}
+              </span>
               <span className={p.metaVal}>{d.number}</span>
-            </div>
-            <div>
               <span className={p.metaLbl}>
-                {tax
-                  ? 'កាលបរិច្ឆេទវិក្កយបត្រ / Invoice Date:'
-                  : 'កាលបរិច្ឆេទវិក្កយបត្រ / DIS-Date:'}
-              </span>{' '}
+                {tax ? 'កាលបរិច្ឆេទ / Invoice Date:' : 'កាលបរិច្ឆេទ / DIS-Date:'}
+              </span>
               <span className={p.metaVal}>{longDate(d.date)}</span>
             </div>
             <div className={`${p.ship} ${p.shipGap}`}>
@@ -356,7 +357,7 @@ export function TaxOrDisbursement({ d, c, tax }: { d: BillingDoc; c: CompanyInfo
             <div className={p.ship}>{ctnrLine(d)}</div>
             <div className={p.ship}>POL: {h(d, 'pol').toUpperCase()}</div>
             <div className={p.ship}>POD: {h(d, 'pod').toUpperCase()}</div>
-            <div className={p.ship}>Exchange Rate: 1USD = {riel(h(d, 'exchangeRate'))} KHR</div>
+            <div className={p.ship}>EXCHANGE RATE: 1 USD = {riel(h(d, 'exchangeRate'))} KHR</div>
           </div>
         </div>
       )}
@@ -577,18 +578,20 @@ export function DebitNote({ d }: { d: BillingDoc; c?: CompanyInfo }) {
         <div className={`${p.meta} ${p.dnMeta}`}>
           <div>
             <div>
-              <span className={p.custLbl}>Customer: </span>
+              <span className={p.custLbl}>CUSTOMER: </span>
               <span className={p.custEn}>{h(d, 'billTo')}</span>
             </div>
             <div>
-              <span className={p.metaLbl}>Address:</span>{' '}
+              <span className={p.metaLbl}>ADDRESS:</span>{' '}
               <span className={p.metaVal}>{h(d, 'address')}</span>
             </div>
             {shipment ? (
               <>
                 <div className={p.ship}>SHIPPER: {h(d, 'shipper')}</div>
                 <div className={p.ship}>CONSIGNEE: {h(d, 'consignee')}</div>
-                <div className={p.ship}>HBL: {h(d, 'hbl')}</div>
+                <div className={p.ship}>
+                  {blLabel(d)}: {h(d, 'hbl')}
+                </div>
                 <div className={p.ship}>QUANTITY: {pkgs(d)}</div>
               </>
             ) : (
@@ -596,12 +599,11 @@ export function DebitNote({ d }: { d: BillingDoc; c?: CompanyInfo }) {
             )}
           </div>
           <div className={p.metaRight}>
-            <div>
-              <span className={p.metaLbl}>DN No:</span>{' '}
+            {/* Labels in one column, so the number and the date start at the same place. */}
+            <div className={p.noDate}>
+              <span className={p.metaLbl}>DN NO:</span>
               <span className={p.metaVal}>{d.number}</span>
-            </div>
-            <div>
-              <span className={p.metaLbl}>DN Date:</span>{' '}
+              <span className={p.metaLbl}>DN DATE:</span>
               <span className={p.metaVal}>{longDate(d.date)}</span>
             </div>
             {shipment && (

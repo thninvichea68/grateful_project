@@ -750,6 +750,12 @@ async function writeChildren(
         .values({ ...values, shipmentId, createdById: actor.userId });
     }
   }
+  // A record summary approved before its declare no. was known takes it once it is typed here.
+  await tx.execute(sql`
+    UPDATE record_summaries r SET declare_no = d.declare_no
+    FROM accounting_records a JOIN customs_declarations d ON d.id = a.declaration_id
+    WHERE r.accounting_record_id = a.id AND d.shipment_id = ${shipmentId}
+      AND d.declare_no IS NOT NULL AND btrim(coalesce(r.declare_no, '')) = ''`);
 }
 
 function timestampValue(value: string | null): Date | null {

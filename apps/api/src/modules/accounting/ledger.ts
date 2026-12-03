@@ -304,8 +304,16 @@ export async function createLedger(input: LedgerInput, req: Request): Promise<st
   return db.transaction((tx) => insertLedger(tx, input, req));
 }
 
-/** Creates a ledger row for a declaration inside an existing transaction. */
-export async function insertLedger(tx: DbOrTx, input: LedgerInput, req: Request): Promise<string> {
+/**
+ * Creates a ledger row for a declaration inside an existing transaction. `pending`: a record
+ * summary approved before customs numbered the declaration opens it all the same.
+ */
+export async function insertLedger(
+  tx: DbOrTx,
+  input: LedgerInput,
+  req: Request,
+  { pending = false }: { pending?: boolean } = {},
+): Promise<string> {
   {
     const [d] = await tx
       .select({ d: customsDeclarations, s: shipments, c: clients })
@@ -314,7 +322,7 @@ export async function insertLedger(tx: DbOrTx, input: LedgerInput, req: Request)
       .innerJoin(clients, eq(clients.id, shipments.clientId))
       .where(eq(customsDeclarations.id, input.declarationId));
     if (!d || d.s.deletedAt) throw businessRule('The declaration does not exist');
-    if (!d.d.declareNo)
+    if (!d.d.declareNo && !pending)
       throw businessRule('The declaration no. is still pending: enter it on the shipment first');
     const [exists] = await tx
       .select({ id: accountingRecords.id })
@@ -325,7 +333,8 @@ export async function insertLedger(tx: DbOrTx, input: LedgerInput, req: Request)
           eq(accountingRecords.kind, 'SERVICE'),
         ),
       );
-    if (exists) throw conflict(`Declaration ${d.d.declareNo} already has a ledger entry`);
+    if (exists)
+      throw conflict(`Declaration ${d.d.declareNo ?? d.s.reference} already has a ledger entry`);
     // Issue date: next working day after the declaration (clearance) date, past holidays.
     const invDate = input.invDate ?? (await issueDateFor(tx, d.d.declareDate));
     const [row] = await tx

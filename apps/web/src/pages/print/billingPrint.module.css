@@ -96,6 +96,13 @@
   padding: 1px 6px;
   white-space: nowrap;
 }
+/* REF takes the width the other columns leave and wraps a long reference (a monthly-fee
+   debit note's list of services) instead of pushing the amounts off the page. */
+.stTable .stRef {
+  width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 .stTable tbody tr:first-child td {
   padding-top: 7px;
 }
@@ -237,10 +244,13 @@
   margin-top: 16px;
   border-top: 1px solid #000;
 }
-/* The same signing space on both receipts, letterhead or not. */
+/* The signing space takes the rest of the receipt (room for the stamp), so "Authorized
+   Signature" sits near its foot, on both receipts. */
 .rcSign {
   margin-top: 8px;
-  height: 34mm;
+  flex: 1;
+  min-height: 34mm;
+  padding-bottom: 2mm;
   display: flex;
   flex-direction: column;
   align-items: flex-end;
@@ -250,9 +260,8 @@
 .rcSign > div:first-child {
   margin-right: 6mm;
 }
-.rcSigned {
-  text-decoration: underline;
-  text-underline-offset: 3px;
+.rcSpacer {
+  visibility: hidden;
 }
 .rcSignedBold {
   font-weight: 700;

@@ -264,7 +264,9 @@ export function StatementSheet({
     <tr className={cls}>
       <td />
       <td colSpan={before - 1}>{label}</td>
-      <td colSpan={gap} />
+      {gap > 1 && <td colSpan={gap - 1} />}
+      {/* "USD" just before the amount: in the Currency column, or at the right of Amount Dis. */}
+      <td className={split ? p.r : p.c}>USD</td>
       <td className={p.r}>{money3(value)}</td>
     </tr>
   );
@@ -277,16 +279,18 @@ export function StatementSheet({
       <div className={p.stTitle}>Account Statement</div>
       <div className={p.stPeriod}>Date: {periodRange(month)}</div>
       <div className={p.billTo}>
-        <b>{(client.legalName ?? client.name).toUpperCase()}</b>
-        {client.address?.toUpperCase()}
+        <b>CUSTOMER: {(client.legalName ?? client.name).toUpperCase()}</b>
+        {client.address && <>ADDRESS: {client.address.toUpperCase()}</>}
       </div>
       {/* Laid out like the Excel ST-INV / STA-DN: a boxed table, ruled heading cells, open
           rows, then the balance between a thin and a heavy rule. */}
       <table className={p.stTable}>
         <thead>
           <tr>
-            {heads.map((t) => (
-              <th key={t}>{t}</th>
+            {heads.map((t, i) => (
+              <th key={t} className={i === before - 1 ? p.stRef : undefined}>
+                {t}
+              </th>
             ))}
           </tr>
         </thead>
@@ -304,7 +308,7 @@ export function StatementSheet({
               ) : (
                 <td className={p.c}>{l.dnNo}</td>
               )}
-              <td className={p.c}>{l.ref ?? 'NON'}</td>
+              <td className={`${p.c} ${p.stRef}`}>{l.ref ?? 'NON'}</td>
               {split ? (
                 <>
                   <td className={p.r}>{l.invAmount ? money3(l.invAmount) : '-'}</td>
@@ -441,8 +445,15 @@ export function ReceiptBlock({ r, c }: { r: ReceiptView; c: CompanyInfo }) {
       <div className={p.rcRule} />
       <div className={p.rcSign}>
         <div>Received by:</div>
-        <div className={letterhead ? p.rcSigned : p.rcSignedBold}>Authorized Signature</div>
+        <div className={p.rcSignedBold}>Authorized Signature</div>
       </div>
+      {/* No letterhead on the DN receipt: the same height is kept under it, so its signing
+          space is the same as the invoices receipt's. */}
+      {!letterhead && (
+        <div className={p.rcSpacer} aria-hidden>
+          <Masthead c={c} compact />
+        </div>
+      )}
     </div>
   );
 }
@@ -458,7 +469,12 @@ export function checklistRows(pack: BillingPack, month: string) {
       ...issued(r.docs.disbursements),
       ...issued(r.docs['debit-notes']),
     ];
-    if (docs.length) rows.push({ doc: docs.join(' · '), declare: r.declareNo, date: r.invDate });
+    if (docs.length)
+      rows.push({
+        doc: docs.join(' · '),
+        declare: r.declareNo ?? r.shipmentReference,
+        date: r.invDate,
+      });
   }
   for (const o of pack.others.filter((x) => x.status === 'ISSUED'))
     rows.push({

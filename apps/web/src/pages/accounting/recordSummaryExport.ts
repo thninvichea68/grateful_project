@@ -1,5 +1,5 @@
 import type { Borders, Cell, Font, Workbook, Worksheet } from 'exceljs';
-import { isVatChargedLine, vatFactor, type BillingDoc } from '@gs/shared';
+import { containerUnit, isVatChargedLine, vatFactor, type BillingDoc } from '@gs/shared';
 import type { CompanyInfo } from '../../features/accounting';
 import { saveBlob } from '../../lib/files';
 import { SHIPMENT_SEPARATOR, pricedLines, recordSummaryHeader } from '../print/PrintDocPage';
@@ -205,7 +205,7 @@ export function addRecordSummarySheet(
     ws.getCell(row, 1).value = i + 1;
     ws.getCell(row, 2).value = l.description;
     ws.getCell(row, 4).value = Number(l.qty) || 0;
-    ws.getCell(row, 5).value = l.unit;
+    ws.getCell(row, 5).value = containerUnit(l.unit ?? '');
     ws.getCell(row, 6).value = Number(l.unitPrice) || 0;
     ws.getCell(row, 7).value = {
       // The processing fee: the document's VAT on top (10% → ×1.1), as in the system.

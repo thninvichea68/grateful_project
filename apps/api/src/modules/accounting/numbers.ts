@@ -170,12 +170,12 @@ interface LedgerNumbers {
   dnNo: string | null;
 }
 const LEDGER_NUMBERS = sql`
-  SELECT a.id, d.declare_no AS "declareNo", to_char(d.declare_date, 'YYYY-MM-DD') AS "declareDate",
+  SELECT a.id, coalesce(d.declare_no, s.reference) AS "declareNo", to_char(d.declare_date, 'YYYY-MM-DD') AS "declareDate",
          to_char(a.inv_date, 'YYYY-MM-DD') AS "invDate", to_char(${LEDGER_DATE}, 'YYYY-MM-DD') AS "ledgerDate",
          a.kind, c.code,
          a.inv_no AS "invNo", a.dis_no AS "disNo", a.dn_no AS "dnNo"
   FROM accounting_records a JOIN customs_declarations d ON d.id = a.declaration_id
-  JOIN clients c ON c.id = a.client_id`;
+  JOIN shipments s ON s.id = d.shipment_id JOIN clients c ON c.id = a.client_id`;
 const FIELD = { INV: 'invNo', DIS: 'disNo', DN: 'dnNo' } as const;
 
 export type AssignedNumbers = NumberedShipment;
@@ -314,8 +314,8 @@ const HELD_NUMBERS = sql`
  * Keeps every run in ledger-date order (LEDGER_DATE). A shipment approved late with an earlier date takes its
  * slot and the later ones move down: each run's numbers (INV per year, DIS per year, DN per
  * client and month; the period by ledger date) are handed out again in order of the document
- * (INV / DIS) date, then the number held now (same-day
- * shipments keep the order they were numbered in, as in the accountant's monthly sheets). A
+ * (INV / DIS) date, then the declare date (same-day documents follow their declare dates),
+ * then the number held now (same declare date: the order they were numbered in). A
  * tax invoice or DIS made without a shipment (a monthly fee) counts by its own date, so one
  * dated 31 Oct but made on 2 Nov still falls before November's. A run never skips a number
  * (from GAPLESS_FROM on): it is numbered again one after another, stepping only over numbers
@@ -332,8 +332,14 @@ export async function resequence(tx: Tx, req: Request): Promise<Renumbered[]> {
   const held = await queryRows<HeldNumber>(tx, HELD_NUMBERS);
   const changes: Renumbered[] = [];
   // `date` (the ledger date) puts an entry in its period; `order` (the document's own date)
-  // puts it in order there, so an issued number never moves behind a later-dated one.
-  type Entry = Omit<Renumbered, 'to' | 'kind'> & { date: string; order: string; seq: number };
+  // puts it in order there, so an issued number never moves behind a later-dated one; `tie`
+  // (the declare date) orders documents of the same date.
+  type Entry = Omit<Renumbered, 'to' | 'kind'> & {
+    date: string;
+    order: string;
+    tie: string;
+    seq: number;
+  };
   for (const kind of NUMBER_KINDS) {
     const runs = new Map<string, { p: Period; entries: Entry[] }>();
     const add = (p: Period, number: string, e: Omit<Entry, 'seq' | 'from'>) => {
@@ -351,6 +357,7 @@ export async function resequence(tx: Tx, req: Request): Promise<Renumbered[]> {
           declareNo: r.declareNo,
           date: r.ledgerDate,
           order: r.invDate,
+          tie: r.declareDate,
         });
     }
     for (const d of loose)
@@ -361,6 +368,7 @@ export async function resequence(tx: Tx, req: Request): Promise<Renumbered[]> {
           declareNo: d.number,
           date: d.date,
           order: d.date,
+          tie: d.date,
         });
     for (const { p, entries: all } of runs.values()) {
       // Numbers of the run held by something that isn't one of its entries stay put, and so
@@ -383,9 +391,12 @@ export async function resequence(tx: Tx, req: Request): Promise<Renumbered[]> {
       for (let n = base + 1; slots.length < entries.length; n++) if (!kept.has(n)) slots.push(n);
       entries.sort(
         (a, b) =>
-          a.order.localeCompare(b.order) || a.seq - b.seq || a.declareNo.localeCompare(b.declareNo),
+          a.order.localeCompare(b.order) ||
+          a.tie.localeCompare(b.tie) ||
+          a.seq - b.seq ||
+          a.declareNo.localeCompare(b.declareNo),
       );
-      entries.forEach(({ date: _d, order: _o, seq, ...e }, i) => {
+      entries.forEach(({ date: _d, order: _o, tie: _t, seq, ...e }, i) => {
         if (slots[i] !== seq) changes.push({ ...e, kind, to: p.format(slots[i]!) });
       });
     }
@@ -621,7 +632,7 @@ export async function syncDebitNoteNumber(tx: Tx, recordId: string, req: Request
 }
 
 /**
- * Numbers every shipment that is approved (its record summary or its Chea payment is Checked)
+ * Numbers every shipment that is approved (its record summary or its broker payment is Checked)
  * but not invoiced yet, in clearance-date order, so released numbers go to the earliest one
  * waiting. Then every run is put back in ledger-date order, closing any gap a released number
  * left even when no shipment was waiting.
