@@ -65,6 +65,7 @@ import {
   releaseNumber,
   resequence,
   syncDebitNoteNumber,
+  syncDisbursementNumber,
   syncInvoiceNumber,
   takeNumber,
   type AssignedNumbers,
@@ -186,6 +187,13 @@ const col = (t: PgTable, name: string) => (t as unknown as Record<string, PgColu
 
 /** Documents that charge VAT keep the percent of their date in vat_rate. */
 const hasVat = (cfg: Config) => cfg.kind === 'tax' || !!cfg.vatOnFee;
+
+/**
+ * A tax invoice given a tax of its own (ពន្ធកាត់ទុក 15%…) works at that percent whatever its
+ * date: it becomes the vat_rate its amounts use.
+ */
+const ownTaxPercent = (type: BillingDocType, values: Row): string | null =>
+  type === 'tax-invoices' && values.taxPercent != null ? String(values.taxPercent) : null;
 
 /**
  * The numbering period a document's date falls in: debit notes run per client per month
@@ -528,6 +536,7 @@ export async function createDoc(type: BillingDocType, typed: Input, req: Request
         values[cfg.numberCol] = await cfg.allocate(tx, date, client.code);
       // The VAT percent in force on the document's date (a shipment's: its ledger entry's).
       if (hasVat(cfg)) values.vatRate ??= await vatRateOn(tx, date);
+      if (ownTaxPercent(type, values)) values.vatRate = ownTaxPercent(type, values);
       const t = totals(
         cfg.kind,
         input.lines,
@@ -658,14 +667,16 @@ export async function updateDoc(
         )
           values[cfg.numberCol] = await cfg.allocate(tx, newDate, client.code);
       }
-      // The document keeps its VAT percent while its date stays; a new date takes that date's.
+      // The document keeps its VAT percent while its date stays; a new date takes that date's
+      // (as does a tax invoice whose own tax was taken off).
       if (hasVat(cfg) && values.vatRate === undefined) {
         const date = String(values[cfg.dateCol]);
         values.vatRate =
-          date === String(before[cfg.dateCol])
+          date === String(before[cfg.dateCol]) && ownTaxPercent(type, before) === null
             ? (before.vatRate as string)
             : await vatRateOn(tx, date);
       }
+      if (ownTaxPercent(type, values)) values.vatRate = ownTaxPercent(type, values);
       const t = totals(
         cfg.kind,
         input.lines,
@@ -1055,8 +1066,10 @@ async function summaryToLedger(
     })
     .where(eq(accountingRecords.id, recordId));
   await recompute(tx, recordId);
-  // No processing fee means no tax invoice, so no INV number; no DN charges, no DN number.
+  // No processing fee means no tax invoice, so no INV number; no DIS / DN charges, no DIS / DN
+  // number (e.g. the THC billed in another month leaves the services no disbursement).
   await syncInvoiceNumber(tx, recordId, req);
+  await syncDisbursementNumber(tx, recordId, req);
   await syncDebitNoteNumber(tx, recordId, req);
 }
 
@@ -1282,10 +1295,12 @@ export async function applyClearanceDate(
         ),
       )) as Row[];
     for (const d of drafts) {
+      // A tax invoice with a tax of its own keeps its percent.
+      const followsVat = hasVat(cfg) && ownTaxPercent(type, d) === null;
       const set: Row = {
         [cfg.dateCol]: date,
         ...(cfg.kind !== 'plain' ? { exchangeRate: rate } : {}),
-        ...(hasVat(cfg) ? { vatRate } : {}),
+        ...(followsVat ? { vatRate } : {}),
         ...(number ? { [cfg.numberCol!]: number } : {}),
       };
       await tx
@@ -1293,7 +1308,7 @@ export async function applyClearanceDate(
         .set(set as never)
         .where(eq(col(cfg.table, 'id'), d.id as string));
       // Moved past a VAT change: the draft's amounts follow its new percent.
-      if (hasVat(cfg) && Number(d.vatRate) !== Number(vatRate))
+      if (followsVat && Number(d.vatRate) !== Number(vatRate))
         await retotal(tx, type, d.id as string, rate, vatRate);
       await audit(
         tx,
@@ -1349,6 +1364,99 @@ async function retotal(
       .update(cfg.lines)
       .set(t.lines[i] as never)
       .where(eq(col(cfg.lines, 'id'), l.id as string));
+}
+
+/**
+ * Settings → Exchange rates changed (added, corrected, imported, synced or deleted) on the
+ * given effective dates: every Monthly Ledger entry and live (draft or issued) tax invoice /
+ * DIS dated from each of those dates up to the next dated rate takes the rate now in force on
+ * its own date, and the documents' KHR totals are recalculated. Void documents keep theirs.
+ */
+export async function refreshExchangeRates(
+  tx: Tx,
+  effectiveDates: string[],
+  userId: string | null,
+): Promise<{ ledger: number; documents: number }> {
+  const dates = [...new Set(effectiveDates.filter(Boolean))];
+  if (!dates.length) return { ledger: 0, documents: 0 };
+  // Each date's span: from it to the next rate's date (after the change), open-ended if none.
+  const spans: { from: string; to: string | null }[] = [];
+  for (const d of dates) {
+    const [next] = await queryRows<{ d: string }>(
+      tx,
+      sql`SELECT to_char(effective_date, 'YYYY-MM-DD') AS d FROM exchange_rates
+          WHERE effective_date > ${d}::date ORDER BY effective_date LIMIT 1`,
+    );
+    spans.push({ from: d, to: next?.d ?? null });
+  }
+  const inSpans = (dateSql: string) =>
+    sql.join(
+      spans.map((s) =>
+        s.to
+          ? sql`(${sql.raw(dateSql)} >= ${s.from}::date AND ${sql.raw(dateSql)} < ${s.to}::date)`
+          : sql`${sql.raw(dateSql)} >= ${s.from}::date`,
+      ),
+      sql` OR `,
+    );
+  const rates = new Map<string, string>();
+  const rateFor = async (date: string) => {
+    if (!rates.has(date)) rates.set(date, await rateOn(tx, date));
+    return rates.get(date)!;
+  };
+
+  let ledger = 0;
+  const entries = await queryRows<{ id: string; date: string; rate: string }>(
+    tx,
+    sql`SELECT id, to_char(inv_date, 'YYYY-MM-DD') AS date, exchange_rate::text AS rate
+        FROM accounting_records WHERE ${inSpans('inv_date')}`,
+  );
+  for (const e of entries) {
+    const rate = await rateFor(e.date);
+    if (Number(rate) === Number(e.rate)) continue;
+    await tx
+      .update(accountingRecords)
+      .set({ exchangeRate: rate })
+      .where(eq(accountingRecords.id, e.id));
+    ledger++;
+  }
+
+  let documents = 0;
+  for (const type of ['tax-invoices', 'disbursements'] as const) {
+    const cfg = CONFIG[type];
+    const docs = await queryRows<{
+      id: string;
+      date: string;
+      rate: string;
+      vatRate: string | null;
+    }>(
+      tx,
+      sql`SELECT id, to_char(${sql.raw(cfg.dateSql)}, 'YYYY-MM-DD') AS date,
+                 exchange_rate::text AS rate,
+                 ${hasVat(cfg) ? sql`vat_rate::text` : sql`NULL`} AS "vatRate"
+          FROM ${sql.raw(cfg.sqlTable)}
+          WHERE status <> 'VOID' AND (${inSpans(cfg.dateSql)})`,
+    );
+    for (const d of docs) {
+      const rate = await rateFor(d.date);
+      if (Number(rate) === Number(d.rate)) continue;
+      await tx
+        .update(cfg.table)
+        .set({ exchangeRate: rate } as never)
+        .where(eq(col(cfg.table, 'id'), d.id));
+      await retotal(tx, type, d.id, rate, d.vatRate ?? String(DEFAULT_VAT_PERCENT));
+      documents++;
+    }
+  }
+  if (ledger || documents)
+    await audit(tx, {
+      action: 'UPDATE',
+      entity: 'exchange_rate',
+      entityId: null,
+      after: { refreshed: { from: dates, ledger, documents } },
+      reason: 'Exchange rate changed: entries and documents on those dates follow it',
+      userId,
+    });
+  return { ledger, documents };
 }
 
 /**
@@ -1478,6 +1586,9 @@ export async function deleteDoc(type: BillingDocType, id: string, req: Request):
       // The later numbers close up the gap.
       await resequence(tx, req);
     }
+    // A shipment's $0 DIS draft deleted: with no DIS charges it gives its number back too.
+    if (type === 'disbursements' && doc.accountingRecordId)
+      await syncDisbursementNumber(tx, String(doc.accountingRecordId), req);
     await audit(tx, { action: 'DELETE', entity: cfg.sqlTable, entityId: id, before: doc }, req);
   });
 }

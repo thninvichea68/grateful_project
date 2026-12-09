@@ -736,7 +736,12 @@ describe('authorised correction of an issued document', () => {
 
 describe('a shipment without a tax invoice', () => {
   /** Operations submit a record summary for the shipment and accounting checks it. */
-  async function checkSummary(recordId: string, processingFee: string, documentFee = '25') {
+  async function checkSummary(
+    recordId: string,
+    processingFee: string,
+    documentFee = '25',
+    hblFee = '6445.72',
+  ) {
     const pre = (await acc('get', '/docs/record-summaries/prefill', { query: { recordId } })).body;
     const line = (description: string, unitPrice: string, mark = '') => ({
       description,
@@ -751,7 +756,7 @@ describe('a shipment without a tax invoice', () => {
         ...pre,
         lines: [
           line('EXPORT PROCESSING FEE', processingFee, 'VAT 10%'),
-          line('HBL FEE', '6445.72', 'Receipt'),
+          line('HBL FEE', hblFee, 'Receipt'),
           line('DOCUMENT FEE', documentFee),
         ],
       },
@@ -821,6 +826,28 @@ describe('a shipment without a tax invoice', () => {
     const d = await shipment(b.jr.id, 'E 314', '2026-10-07');
     expect(await numbersOf(d)).toEqual(['GS26-003', 'DIS004', 'JR2610003']);
     expect((await thc.row()).dnNo).toBeNull();
+  });
+
+  it('has no DIS number when its record summary has no DIS charges; the next ones move up', async () => {
+    const a = await shipment(b.jr.id, 'E 321', '2026-10-01');
+    const nodis = await shipment(b.jr.id, 'E 322', '2026-10-05');
+    const c = await shipment(b.jr.id, 'E 323', '2026-10-06');
+    expect(await numbersOf(nodis)).toEqual(['GS26-002', 'DIS002', 'JR2610002']);
+
+    // The HBL fee is billed next month: the services have no disbursement left.
+    await checkSummary(nodis.recordId, '140', '25', '0');
+    expect(await numbersOf(nodis)).toEqual(['GS26-002', null, 'JR2610002']);
+    expect(await numbersOf(a)).toEqual(['GS26-001', 'DIS001', 'JR2610001']);
+    expect(await numbersOf(c)).toEqual(['GS26-003', 'DIS002', 'JR2610003']);
+
+    const m = (await acc('get', `/billing/${b.jr.id}`, { query: { month: '2026-10' } })).body;
+    const row = m.rows.find((r: { recordId: string }) => r.recordId === nodis.recordId);
+    expect(row.none).toEqual({ 'tax-invoices': false, disbursements: true, 'debit-notes': false });
+
+    // The next shipment doesn't give it a DIS number again.
+    const d = await shipment(b.jr.id, 'E 324', '2026-10-07');
+    expect(await numbersOf(d)).toEqual(['GS26-004', 'DIS003', 'JR2610004']);
+    expect((await nodis.row()).disNo).toBeNull();
   });
 });
 

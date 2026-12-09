@@ -17,6 +17,7 @@ import {
   rate,
   qty,
   khr,
+  percent,
   vatRate,
   cheaStatusEnum,
   billingDocStatusEnum,
@@ -154,6 +155,14 @@ export const taxInvoices = pgTable('tax_invoices', {
   invoiceDate: date('invoice_date').notNull(),
   exchangeRate: rate('exchange_rate').notNull(),
   vatRate: vatRate(),
+  /**
+   * A tax of its own in place of VAT (e.g. ពន្ធកាត់ទុក 15%): the names it prints and its
+   * percent. Null: VAT, at the percent of the invoice date. A set percent is the vat_rate the
+   * amounts use and stays when the date moves.
+   */
+  taxNameKm: text('tax_name_km'),
+  taxNameEn: text('tax_name_en'),
+  taxPercent: percent('tax_percent'),
   customerNameEn: text('customer_name_en').notNull(),
   customerNameKm: text('customer_name_km'),
   customerAddress: text('customer_address'),

@@ -617,6 +617,13 @@
       "when": 1796014339917,
       "tag": "0087_dn_increase_trucking_last",
       "breakpoints": true
+    },
+    {
+      "idx": 82,
+      "version": "7",
+      "when": 1796014340917,
+      "tag": "0082_tax_invoice_custom_tax",
+      "breakpoints": true
     }
   ]
 }

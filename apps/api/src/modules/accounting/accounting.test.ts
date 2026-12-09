@@ -523,6 +523,51 @@ describe('billing documents', () => {
     return res.body as { id: string };
   }
 
+  it('a corrected exchange rate refreshes the ledger entry and documents dated under it', async () => {
+    const h = await as('ACCOUNTANT');
+    const rec = await ledgerRow();
+    const pre = (
+      await request(app)
+        .get('/api/v1/accounting/docs/tax-invoices/prefill')
+        .query({ recordId: rec.id })
+        .set(h)
+    ).body;
+    const inv = await request(app).post('/api/v1/accounting/docs/tax-invoices').set(h).send(pre);
+    expect(inv.body.header.exchangeRate).toBe('4030.0000');
+    // Any signed-in user reads the rate of a date (the editor's rate follows its date).
+    expect(
+      (await request(app).get('/api/v1/meta/exchange-rate').query({ date: '2026-08-24' }).set(h))
+        .body,
+    ).toEqual({ date: '2026-08-24', usdToKhr: '4030.0000' });
+
+    const admin = await as('ADMIN');
+    await request(app)
+      .post('/api/v1/settings/exchange-rates')
+      .set(admin)
+      .send({ effectiveDate: '2026-08-01', usdToKhr: '4100' })
+      .expect(201);
+    const doc = (
+      await request(app).get(`/api/v1/accounting/docs/tax-invoices/${inv.body.id}`).set(h)
+    ).body;
+    expect(doc.header.exchangeRate).toBe('4100.0000');
+    expect(doc.totals.totalKhr).toBe('834350'); // 203.50 × 4100
+    const rateOf = async () =>
+      (
+        await pool.query<{ r: string }>(
+          'SELECT exchange_rate::text AS r FROM accounting_records WHERE id = $1',
+          [rec.id],
+        )
+      ).rows[0]!.r;
+    expect(await rateOf()).toBe('4100.0000');
+    // A rate dated after it (September) leaves it alone.
+    await request(app)
+      .post('/api/v1/settings/exchange-rates')
+      .set(admin)
+      .send({ effectiveDate: '2026-09-01', usdToKhr: '4200' })
+      .expect(201);
+    expect(await rateOf()).toBe('4100.0000');
+  });
+
   it('tax invoice: prefill → create (GS26-001, VAT and KHR) → issue syncs the ledger → void reverses it', async () => {
     const h = await as('ACCOUNTANT');
     const rec = await ledgerRow();
@@ -645,6 +690,43 @@ describe('billing documents', () => {
 
     const next = await request(app).post('/api/v1/accounting/docs/tax-invoices').set(h).send(pre);
     expect(next.body.number).toBe('GS26-002');
+  });
+
+  it('a tax invoice can carry a tax of its own (ពន្ធកាត់ទុក 15%) in place of VAT', async () => {
+    const h = await as('ACCOUNTANT');
+    const rec = await ledgerRow(); // invoice date 2026-08-24, VAT 10%
+    const pre = (
+      await request(app)
+        .get('/api/v1/accounting/docs/tax-invoices/prefill')
+        .query({ recordId: rec.id })
+        .set(h)
+    ).body;
+    const created = await request(app)
+      .post('/api/v1/accounting/docs/tax-invoices')
+      .set(h)
+      .send({ ...pre, taxNameKm: 'ពន្ធកាត់ទុក', taxNameEn: 'WHT', taxPercent: '15' });
+    expect(created.status).toBe(201);
+    expect(created.body.header).toMatchObject({
+      taxNameKm: 'ពន្ធកាត់ទុក',
+      taxNameEn: 'WHT',
+      taxPercent: '15.00',
+      vatRate: '15.00',
+    });
+    expect(created.body.totals).toMatchObject({
+      subtotal: '185.00',
+      vat: '27.75',
+      total: '212.75',
+    });
+    expect(created.body.lines[0]).toMatchObject({ vat: '27.75', amount: '212.75' });
+
+    // Taken off again: back to the VAT of the invoice date.
+    const back = await request(app)
+      .put(`/api/v1/accounting/docs/tax-invoices/${created.body.id}`)
+      .set(h)
+      .send({ ...pre, taxNameKm: '', taxNameEn: '', taxPercent: '' });
+    expect(back.status).toBe(200);
+    expect(back.body.header).toMatchObject({ taxNameKm: null, taxPercent: null, vatRate: '10.00' });
+    expect(back.body.totals).toMatchObject({ vat: '18.50', total: '203.50' });
   });
 
   it('a new VAT rate in Settings applies to documents made from then on, never to ones already made', async () => {
@@ -1509,9 +1591,9 @@ describe('billing documents', () => {
       .set(h)
       .send({ reviewStatus: 'CHECKED' });
     // Approved: numbered straight away, without waiting for its Credit Note, and the tax
-    // invoice draft made. Only a processing fee, so no debit note and no DN number.
+    // invoice draft made. Only a processing fee, so no DIS or debit note and no DIS / DN number.
     expect(checked.body).toMatchObject({
-      numbered: [{ declareNo: 'I 151809', numbers: [{ kind: 'INV' }, { kind: 'DIS' }] }],
+      numbered: [{ declareNo: 'I 151809', numbers: [{ kind: 'INV' }] }],
       drafts: 1,
     });
     const summary = async () =>
@@ -1609,7 +1691,7 @@ describe('billing documents', () => {
       .send({ reviewStatus: 'CHECKED' });
     expect(checked.status, JSON.stringify(checked.body)).toBe(200);
     expect(checked.body).toMatchObject({
-      numbered: [{ declareNo: ship.body.reference, numbers: [{ kind: 'INV' }, { kind: 'DIS' }] }],
+      numbered: [{ declareNo: ship.body.reference, numbers: [{ kind: 'INV' }] }],
       drafts: 1,
     });
     const summary = async () =>

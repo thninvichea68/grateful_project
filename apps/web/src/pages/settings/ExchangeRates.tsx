@@ -12,7 +12,8 @@ import { fmtDate, fmtNum } from '../../lib/format';
 import { queryKeys } from '../../lib/queryKeys';
 import r from './ExchangeRates.module.css';
 
-const INVALIDATE = [['settings'], queryKeys.lookups];
+// A rate change also refreshes the ledger entries and documents dated under it.
+const INVALIDATE = [['settings'], queryKeys.lookups, ['meta', 'exchange-rate'], ['accounting']];
 type Rate = SettingsBundle['exchangeRates'][number];
 
 /** One rate row; Edit turns the date and rate into inputs in place. */

@@ -5,6 +5,7 @@ import {
   invoiceBank,
   DEFAULT_VAT_PERCENT,
   fmtVatPercent,
+  taxInvoiceLabels,
   type BillingDoc,
   type BillingDocType,
 } from '@gs/shared';
@@ -571,6 +572,8 @@ function taxOrDisbursement(
   ];
   // The invoice's own VAT percent, as printed (10 unless Settings → Tax Management changed it).
   const vat = fmtVatPercent(d.header.vatRate ?? DEFAULT_VAT_PERCENT);
+  // …and its names: VAT, or the tax it was given instead (ពន្ធកាត់ទុក 15%…).
+  const taxLbl = taxInvoiceLabels(vat, d.header);
   // The sheet's columns (px): No, Description, Quantity, Unit, Unit Price, Sub Total, VAT, Amount.
   const COLS_PX = [32, 313, 55, 48, 70, 75, 65, 75];
   px(...COLS_PX).forEach((w, i) => (ws.getColumn(i + 1 + o).width = w.width));
@@ -672,7 +675,7 @@ function taxOrDisbursement(
     ['ឯកតា', 'Unit', 'center'],
     ['ថ្លៃឯកតា', 'Unit Price', 'right'],
     ['សរុប', 'Sub Total', 'right'],
-    tax ? [`អាករ ${vat}%`, `VAT (${vat}%)`, 'right'] : ['អាករ (0%)', 'VAT (0%)', 'right'],
+    tax ? [taxLbl.columnKm, taxLbl.columnEn, 'right'] : ['អាករ (0%)', 'VAT (0%)', 'right'],
     ['ថ្លៃទំនិញ', 'Amount', 'right'],
   ];
   heads.forEach(([k, e, align], i) => {
@@ -744,7 +747,7 @@ function taxOrDisbursement(
     const rate = num(h(d, 'exchangeRate'));
     const rows: [string, Value, number][] = [
       ['សរុប SUB TOTAL', sum(F, num(d.totals.subtotal)), num(d.totals.subtotalKhr)],
-      [`អាករលើតម្លៃបន្ថែម (VAT ${vat}%)`, sum(G, num(d.totals.vat)), num(d.totals.vatKhr)],
+      [taxLbl.total, sum(G, num(d.totals.vat)), num(d.totals.vatKhr)],
       [
         'សរុបរួម GRAND TOTAL',
         { formula: `${H}${top}+${H}${top + 1}`, result: num(d.totals.total) },

@@ -514,6 +514,16 @@ export function useVatRates() {
   });
 }
 
+/** The USD→KHR rate in force on a date (Settings → Exchange rates): a document's rate follows its date. */
+export function useExchangeRateOn(date: string | null | undefined) {
+  return useQuery({
+    queryKey: ['meta', 'exchange-rate', date],
+    queryFn: () => api<{ date: string; usdToKhr: string }>(`/meta/exchange-rate?date=${date}`),
+    enabled: !!date && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(date),
+    staleTime: 60_000,
+  });
+}
+
 /**
  * The VAT percent a document works at: its own stored percent while its date is unchanged,
  * otherwise the percent in force on the (new) date, as the server will store it on save.

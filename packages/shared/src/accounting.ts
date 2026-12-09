@@ -49,6 +49,39 @@ export const fmtVatPercent = (percent: Decimalish): string =>
 export const vatLabel = (percent: Decimalish = DEFAULT_VAT_PERCENT): string =>
   `VAT ${fmtVatPercent(percent)}%`;
 
+/** A tax invoice's own tax names, set in place of VAT (e.g. ពន្ធកាត់ទុក / WHT). */
+export interface TaxNames {
+  taxNameKm?: string | null | undefined;
+  taxNameEn?: string | null | undefined;
+}
+
+/**
+ * How a tax invoice prints its tax, at its percent: VAT ("អាករ 10%" / "VAT (10%)" over the
+ * column, "អាករលើតម្លៃបន្ថែម (VAT 10%)" beside the total), or the names it was given instead
+ * ("ពន្ធកាត់ទុក (15%)"). `short` is the editor's one-line label.
+ */
+export function taxInvoiceLabels(
+  percent: Decimalish = DEFAULT_VAT_PERCENT,
+  names: TaxNames = {},
+): { columnKm: string; columnEn: string; total: string; short: string } {
+  const p = fmtVatPercent(percent);
+  const km = names.taxNameKm?.trim() ?? '';
+  const en = names.taxNameEn?.trim() ?? '';
+  if (!km && !en)
+    return {
+      columnKm: `អាករ ${p}%`,
+      columnEn: `VAT (${p}%)`,
+      total: `អាករលើតម្លៃបន្ថែម (VAT ${p}%)`,
+      short: vatLabel(percent),
+    };
+  return {
+    columnKm: km ? `${km} (${p}%)` : '',
+    columnEn: en ? `${en} (${p}%)` : '',
+    total: km && en ? `${km} (${en} ${p}%)` : `${km || en} (${p}%)`,
+    short: `${en || km} ${p}%`,
+  };
+}
+
 const vatOf = (amount: number, percent: Decimalish) => round2((amount * toNumber(percent)) / 100);
 
 export interface LedgerInput {

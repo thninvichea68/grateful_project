@@ -14,6 +14,7 @@ import {
   followShipmentUnit,
   shipmentChargeUnit,
   vatPercentOn,
+  taxInvoiceLabels,
   vatLabel,
   vatMark,
   recordSummaryItems,
@@ -296,6 +297,23 @@ describe('VAT percent from Settings → Invoice Management', () => {
   it('labels and marks follow the percent', () => {
     expect(vatLabel()).toBe('VAT 10%');
     expect(vatLabel('12.50')).toBe('VAT 12.5%');
+    expect(taxInvoiceLabels(10)).toEqual({
+      columnKm: 'អាករ 10%',
+      columnEn: 'VAT (10%)',
+      total: 'អាករលើតម្លៃបន្ថែម (VAT 10%)',
+      short: 'VAT 10%',
+    });
+    expect(taxInvoiceLabels('15.00', { taxNameKm: 'ពន្ធកាត់ទុក' })).toEqual({
+      columnKm: 'ពន្ធកាត់ទុក (15%)',
+      columnEn: '',
+      total: 'ពន្ធកាត់ទុក (15%)',
+      short: 'ពន្ធកាត់ទុក 15%',
+    });
+    expect(taxInvoiceLabels(15, { taxNameKm: 'ពន្ធកាត់ទុក', taxNameEn: 'WHT' })).toMatchObject({
+      columnEn: 'WHT (15%)',
+      total: 'ពន្ធកាត់ទុក (WHT 15%)',
+      short: 'WHT 15%',
+    });
     expect(vatMark({ description: 'EXPORT PROCESSING FEE', mark: 'VAT 10%' }, 12)).toBe('VAT 12%');
     expect(vatMark({ description: 'EXPORT PROCESSING FEE', mark: 'Paid' }, 12)).toBe('Paid');
     expect(vatMark({ description: 'THC FEE', mark: 'VAT 10%' }, 12)).toBe('VAT 10%');

@@ -197,13 +197,15 @@ async function notInvoiced(tx: Tx, recordId: string): Promise<boolean> {
 }
 
 /**
- * No debit note: the shipment's checked record summary has no debit note charges (e.g. a THC
- * billed on its DIS only), so the ledger's DN total is 0. Such a shipment takes no DN number.
+ * No debit note / no DIS: the shipment's checked record summary has no charges of that kind
+ * (a THC billed on its DIS only has no DN; a shipment whose THC is billed in another month may
+ * have no DIS left), so the ledger's total is 0. Such a shipment takes no number of that kind.
  */
-async function noDebitNote(tx: Tx, recordId: string): Promise<boolean> {
+async function noCharges(tx: Tx, recordId: string, kind: 'DIS' | 'DN'): Promise<boolean> {
+  const total = sql.raw(kind === 'DIS' ? 'a.dis_total' : 'a.dn_total');
   const [r] = await queryRows<{ yes: boolean }>(
     tx,
-    sql`SELECT a.dn_total = 0 AND EXISTS (
+    sql`SELECT ${total} = 0 AND EXISTS (
           SELECT 1 FROM record_summaries s WHERE s.accounting_record_id = a.id
             AND s.status = 'ISSUED' AND s.review_status IN ('CHECKED', 'REVISION_REQUESTED')) AS yes
         FROM accounting_records a WHERE a.id = ${recordId}`,
@@ -225,7 +227,7 @@ export async function assignNumbers(
   for (const kind of kinds) {
     if (r[FIELD[kind]]) continue;
     if (kind === 'INV' && (await notInvoiced(tx, recordId))) continue;
-    if (kind === 'DN' && (await noDebitNote(tx, recordId))) continue;
+    if (kind !== 'INV' && (await noCharges(tx, recordId, kind))) continue;
     const got = await takeNumber(tx, kind, periodDate(kind, r), r.code, r.declareNo);
     await tx.execute(sql`
       UPDATE accounting_records SET ${sql.raw(LEDGER_NUMBER_COL[kind])} = ${got.number}, updated_by_id = ${req.auth?.userId ?? null}
@@ -597,39 +599,52 @@ export async function syncInvoiceNumber(tx: Tx, recordId: string, req: Request):
 }
 
 /**
- * Brings a shipment's DN number in line with its checked record summary: one without debit
- * note charges has no debit note, so its DN number is taken away and the client's later ones
- * that month move up (resequence). A number on a live debit note is left alone. A summary that
- * has charges again gets a number back.
+ * Brings a shipment's DN (or DIS) number in line with its checked record summary: one without
+ * debit note (DIS) charges has no such document, so its number is taken away and the later
+ * ones move up (resequence). A number on a live document is left alone. A summary that has
+ * charges again gets a number back.
  */
-export async function syncDebitNoteNumber(tx: Tx, recordId: string, req: Request): Promise<void> {
+async function syncChargeNumber(
+  tx: Tx,
+  recordId: string,
+  req: Request,
+  kind: 'DIS' | 'DN',
+): Promise<void> {
   await lockNumbering(tx);
   const [r] = await queryRows<LedgerNumbers>(tx, sql`${LEDGER_NUMBERS} WHERE a.id = ${recordId}`);
   if (!r) return;
-  if (!(await noDebitNote(tx, recordId))) {
-    if (!r.dnNo && (r.invNo || r.disNo)) {
-      await assignNumbers(tx, recordId, req, ['DN']);
+  const number = r[FIELD[kind]];
+  if (!(await noCharges(tx, recordId, kind))) {
+    if (!number && NUMBER_KINDS.some((k) => k !== kind && r[FIELD[k]])) {
+      await assignNumbers(tx, recordId, req, [kind]);
       await resequence(tx, req);
     }
     return;
   }
   // Before GAPLESS_FROM the workbook's numbers stay as they are.
-  if (!r.dnNo || r.ledgerDate < GAPLESS_FROM) return;
+  if (!number || r.ledgerDate < GAPLESS_FROM) return;
+  const d = DOC_NUMBER_COL[kind];
   const [live] = await queryRows<{ id: string }>(
     tx,
-    sql`SELECT id FROM debit_notes WHERE accounting_record_id = ${recordId}
-          AND dn_no = ${r.dnNo} AND status <> 'VOID' LIMIT 1`,
+    sql`SELECT id FROM ${sql.raw(d.table)} WHERE accounting_record_id = ${recordId}
+          AND ${sql.raw(d.col)} = ${number} AND status <> 'VOID' LIMIT 1`,
   );
   if (live) return;
+  const label = kind === 'DIS' ? 'disbursement' : 'debit note';
   await renumber(
     tx,
-    [{ recordId, declareNo: r.declareNo, kind: 'DN', from: r.dnNo, to: null }],
+    [{ recordId, declareNo: r.declareNo, kind, from: number, to: null }],
     req,
     (declareNo) =>
-      `No debit note for ${declareNo} (no debit note charges on its record summary): DN number taken away`,
+      `No ${label} for ${declareNo} (no ${label} charges on its record summary): ${kind} number taken away`,
   );
   await resequence(tx, req);
 }
+
+export const syncDebitNoteNumber = (tx: Tx, recordId: string, req: Request) =>
+  syncChargeNumber(tx, recordId, req, 'DN');
+export const syncDisbursementNumber = (tx: Tx, recordId: string, req: Request) =>
+  syncChargeNumber(tx, recordId, req, 'DIS');
 
 /**
  * Numbers every shipment that is approved (its record summary or its broker payment is Checked)

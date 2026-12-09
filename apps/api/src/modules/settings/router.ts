@@ -41,6 +41,7 @@ import { audit } from '../../lib/audit';
 import { AppError, badRequest, conflict, notFound } from '../../lib/errors';
 import { env } from '../../config/env';
 import { lastSync, syncExchangeRate } from './rateSync';
+import { refreshExchangeRates } from '../accounting/docs';
 import { marketPrices, syncFuelPrices, syncMetalPrices } from './marketSync';
 import { excelUpload, requireFile } from '../../lib/http';
 import { queryRows } from '../../lib/listing';
@@ -191,20 +192,25 @@ settingsRouter.put('/base-exchange-rate', manage, async (req, res) => {
 
 settingsRouter.post('/exchange-rates', manage, async (req, res) => {
   const v = parse(exchangeRateInputSchema, req.body);
-  const [row] = await db
-    .insert(exchangeRates)
-    .values({
-      effectiveDate: v.effectiveDate,
-      usdToKhr: v.usdToKhr!,
-      createdById: req.auth!.userId,
-    })
-    .onConflictDoUpdate({ target: exchangeRates.effectiveDate, set: { usdToKhr: v.usdToKhr! } })
-    .returning();
-  await audit(
-    db,
-    { action: 'UPDATE', entity: 'exchange_rate', entityId: v.effectiveDate, after: row },
-    req,
-  );
+  const row = await db.transaction(async (tx) => {
+    const [r] = await tx
+      .insert(exchangeRates)
+      .values({
+        effectiveDate: v.effectiveDate,
+        usdToKhr: v.usdToKhr!,
+        createdById: req.auth!.userId,
+      })
+      .onConflictDoUpdate({ target: exchangeRates.effectiveDate, set: { usdToKhr: v.usdToKhr! } })
+      .returning();
+    await audit(
+      tx,
+      { action: 'UPDATE', entity: 'exchange_rate', entityId: v.effectiveDate, after: r },
+      req,
+    );
+    // Entries and documents dated under this rate take it.
+    await refreshExchangeRates(tx, [v.effectiveDate], req.auth!.userId);
+    return r;
+  });
   res.status(201).json(row);
 });
 settingsRouter.patch('/exchange-rates/:id', manage, async (req, res) => {
@@ -219,19 +225,24 @@ settingsRouter.patch('/exchange-rates/:id', manage, async (req, res) => {
       .where(eq(exchangeRates.effectiveDate, v.effectiveDate));
     if (clash) throw conflict(`There is already a rate for ${v.effectiveDate}. Edit that one.`);
   }
-  const [row] = await db
-    .update(exchangeRates)
-    .set({
-      ...(v.effectiveDate ? { effectiveDate: v.effectiveDate } : {}),
-      ...(v.usdToKhr ? { usdToKhr: v.usdToKhr } : {}),
-    })
-    .where(eq(exchangeRates.id, id))
-    .returning();
-  await audit(
-    db,
-    { action: 'UPDATE', entity: 'exchange_rate', entityId: id, before, after: row },
-    req,
-  );
+  const row = await db.transaction(async (tx) => {
+    const [r] = await tx
+      .update(exchangeRates)
+      .set({
+        ...(v.effectiveDate ? { effectiveDate: v.effectiveDate } : {}),
+        ...(v.usdToKhr ? { usdToKhr: v.usdToKhr } : {}),
+      })
+      .where(eq(exchangeRates.id, id))
+      .returning();
+    await audit(
+      tx,
+      { action: 'UPDATE', entity: 'exchange_rate', entityId: id, before, after: r },
+      req,
+    );
+    // Both the old date's span and the new one's follow the corrected rate.
+    await refreshExchangeRates(tx, [before.effectiveDate, r!.effectiveDate], req.auth!.userId);
+    return r;
+  });
   res.json(row);
 });
 
@@ -291,6 +302,11 @@ settingsRouter.post('/exchange-rates/import', manage, excelUpload, async (req, r
           after: { file: file.originalname, rates: toWrite },
         },
         req,
+      );
+      await refreshExchangeRates(
+        tx,
+        toWrite.map((r) => r.effectiveDate),
+        req.auth!.userId,
       );
     });
   }
@@ -497,9 +513,13 @@ settingsRouter.post('/metal-prices/sync', manage, async (req, res) => {
 
 settingsRouter.delete('/exchange-rates/:id', manage, async (req, res) => {
   const { id } = parse(idParam, req.params);
-  const [row] = await db.delete(exchangeRates).where(eq(exchangeRates.id, id)).returning();
-  if (!row) throw notFound('Exchange rate');
-  await audit(db, { action: 'DELETE', entity: 'exchange_rate', entityId: id, before: row }, req);
+  await db.transaction(async (tx) => {
+    const [row] = await tx.delete(exchangeRates).where(eq(exchangeRates.id, id)).returning();
+    if (!row) throw notFound('Exchange rate');
+    await audit(tx, { action: 'DELETE', entity: 'exchange_rate', entityId: id, before: row }, req);
+    // Its dates fall back to the rate before it.
+    await refreshExchangeRates(tx, [row.effectiveDate], req.auth!.userId);
+  });
   res.status(204).end();
 });
 

@@ -24,6 +24,7 @@ import {
   ledgerListQuerySchema,
   ledgerUpdateSchema,
   hasPermission,
+  taxInvoiceLabels,
   vatLabel,
   type BillingDocType,
 } from '@gs/shared';
@@ -831,7 +832,7 @@ accountingRouter.get('/docs/:type/:id/export.xlsx', async (req, res) => {
       ws.addRow([k.replace(/([A-Z])/g, ' $1').replace(/^./, (c) => c.toUpperCase()), v]);
   ws.addRow([]);
   const tax = type === 'tax-invoices';
-  const vat = vatLabel(d.header.vatRate ?? undefined);
+  const vat = taxInvoiceLabels(d.header.vatRate ?? undefined, d.header).short;
   const head = ws.addRow([
     'No',
     'Description',

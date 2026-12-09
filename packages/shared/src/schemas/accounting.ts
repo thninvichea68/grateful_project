@@ -322,6 +322,16 @@ export const taxInvoiceInputSchema = z.object({
   invoiceNo: optText(30),
   invoiceDate: isoDate,
   exchangeRate: decimal(4, { min: 1, allowEmpty: false }),
+  /**
+   * A tax of its own in place of VAT: the names it prints (ពន្ធកាត់ទុក / WHT) and its percent.
+   * All empty: VAT at the percent of the invoice date. A name without a percent keeps that
+   * VAT percent; a percent without a name prints as VAT.
+   */
+  taxNameKm: optText(60),
+  taxNameEn: optText(60),
+  taxPercent: decimal(2, { min: 0 }).refine((v) => v === null || Number(v) <= 100, {
+    message: 'At most 100',
+  }),
 });
 
 export const disbursementInputSchema = z.object({

@@ -2,7 +2,7 @@ import {
   billingUnit,
   containerUnit,
   invoiceBank,
-  fmtVatPercent,
+  taxInvoiceLabels,
   DEFAULT_VAT_PERCENT,
   type BillingDoc,
   type BillingDocType,
@@ -258,8 +258,9 @@ export function Masthead({ c, compact = false }: { c: CompanyInfo; compact?: boo
 }
 
 export function TaxOrDisbursement({ d, c, tax }: { d: BillingDoc; c: CompanyInfo; tax: boolean }) {
-  // The invoice's own VAT percent (kept with it; Settings → Tax Management sets new ones).
-  const vat = fmtVatPercent(d.header.vatRate ?? DEFAULT_VAT_PERCENT);
+  // The invoice's own VAT percent (kept with it; Settings → Tax Management sets new ones), or
+  // the tax it was given instead (ពន្ធកាត់ទុក 15%…).
+  const taxLbl = taxInvoiceLabels(d.header.vatRate ?? DEFAULT_VAT_PERCENT, d.header);
   // Only the account chosen in Settings → Company is printed.
   const bank = invoiceBank(c);
   return (
@@ -403,9 +404,9 @@ export function TaxOrDisbursement({ d, c, tax }: { d: BillingDoc; c: CompanyInfo
             </th>
             <th className={p.r}>
               <span className={p.thStack}>
-                {tax ? `អាករ ${vat}%` : 'អាករ (0%)'}
+                {tax ? taxLbl.columnKm : 'អាករ (0%)'}
                 <br />
-                {tax ? `VAT (${vat}%)` : 'VAT (0%)'}
+                {tax ? taxLbl.columnEn : 'VAT (0%)'}
               </span>
             </th>
             <th className={p.r}>
@@ -440,11 +441,7 @@ export function TaxOrDisbursement({ d, c, tax }: { d: BillingDoc; c: CompanyInfo
           {tax ? (
             <>
               <TaxTotal label="សរុប SUB TOTAL" khr={d.totals.subtotalKhr} usd={d.totals.subtotal} />
-              <TaxTotal
-                label={`អាករលើតម្លៃបន្ថែម (VAT ${vat}%)`}
-                khr={d.totals.vatKhr}
-                usd={d.totals.vat}
-              />
+              <TaxTotal label={taxLbl.total} khr={d.totals.vatKhr} usd={d.totals.vat} />
               <TaxTotal
                 label="សរុបរួម GRAND TOTAL"
                 khr={d.totals.totalKhr}
