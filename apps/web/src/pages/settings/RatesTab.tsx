@@ -33,8 +33,7 @@ const METAL_ICON: Record<MetalQuote['symbol'], string> = {
   XAG: '/silver.png',
   XPT: '/platinum.png',
 };
-// A rate change also refreshes the ledger entries and documents dated under it.
-const INVALIDATE = [['settings'], queryKeys.lookups, ['meta', 'exchange-rate'], ['accounting']];
+const INVALIDATE = [['settings'], queryKeys.lookups];
 const MEF_RATE = 'https://data.mef.gov.kh/datasets/pd_66a0cd503e0bd300012638fb4';
 const MEF_FUEL = 'https://data.mef.gov.kh/datasets/pd_681d89b4dbc953000126f5e7';
 type Section = 'exchange' | 'fuel' | 'metals';

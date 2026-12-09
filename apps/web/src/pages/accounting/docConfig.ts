@@ -63,15 +63,6 @@ export const DOC_CONFIG: Record<
       { name: 'invoiceNo', label: 'Invoice No.', placeholder: 'auto: GS26-###' },
       { name: 'invoiceDate', label: 'Invoice date', type: 'date' },
       { name: 'exchangeRate', label: '1 USD = KHR', type: 'number' },
-      // Empty: VAT. Filled: the tax printed in its place, e.g. ពន្ធកាត់ទុក at 15%.
-      {
-        name: 'taxNameKm',
-        label: 'Tax name (Khmer)',
-        placeholder: 'អាករលើតម្លៃបន្ថែម (VAT)',
-        half: true,
-      },
-      { name: 'taxNameEn', label: 'Tax name (English)', placeholder: 'VAT', half: true },
-      { name: 'taxPercent', label: 'Tax %', type: 'number' },
       ...customer,
       ...ship,
     ],

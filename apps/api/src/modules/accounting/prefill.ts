@@ -47,7 +47,6 @@ interface Ctx {
   disTotal: string;
   dnTotal: string;
   declareNo: string | null;
-  shipmentId: string;
   shipmentReference: string;
   direction: 'IMPORT' | 'EXPORT';
   transportMode: string;
@@ -335,7 +334,7 @@ export async function prefill(
            CASE WHEN NOT EXISTS (SELECT 1 FROM debit_notes t WHERE upper(t.dn_no) = upper(a.dn_no)) THEN a.dn_no END AS "freeDnNo",
            a.clear_fee::text AS "clearFee", a.thc::text AS thc,
            a.other_pay::text AS "otherPay", a.inv_revenue::text AS "invRevenue", a.dis_total::text AS "disTotal", a.dn_total::text AS "dnTotal",
-           d.declare_no AS "declareNo", s.id AS "shipmentId", s.reference AS "shipmentReference", s.direction, s.transport_mode AS "transportMode", s.load_type AS "loadType", s.flight_no AS "flightNo", s.forwarder_id AS "forwarderId",
+           d.declare_no AS "declareNo", s.reference AS "shipmentReference", s.direction, s.transport_mode AS "transportMode", s.load_type AS "loadType", s.flight_no AS "flightNo", s.forwarder_id AS "forwarderId",
            coalesce(d.port_id, s.clearance_port_id) AS "portId", p.short_name AS "portName", p.kind AS "portKind", oc.name AS "originName", dc.name AS "destinationName",
            c.name AS "clientName", c.legal_name AS "legalName", c.legal_name_km AS "legalNameKm", c.address, c.vattin,
            s.shipper_name AS shipper, cn.name AS consignee, s.hbl_no AS hbl, s.quantity::text AS quantity, s.quantity_unit AS "quantityUnit",
@@ -477,7 +476,6 @@ export async function prefill(
         forwarderId: c.forwarderId,
         portId: c.portId,
         declareNo: c.declareNo,
-        shipmentId: c.shipmentId,
         // Not a document field: shown in the editor's Shipment Ref box.
         shipmentReference: c.shipmentReference,
         summaryDate,
@@ -485,8 +483,7 @@ export async function prefill(
         quantityText: ship.pkgs && `${ship.pkgs} ${ship.pkgsUnit ?? ''}`.trim(),
         refType: c.transportMode === 'AIR' ? 'HAWB_NO' : 'BILL_NO',
         blNo: c.hbl,
-        // By air the flight no., as on the bills.
-        containerNo: c.transportMode === 'AIR' ? (c.flightNo ?? c.containers) : c.containers,
+        containerNo: c.containers,
         containerSize: c.containerSize,
         grossWeightKg: n(c.gw),
         cbm: c.transportMode === 'AIR' ? 'NON' : n(c.cbm),
@@ -557,43 +554,28 @@ export async function summaryLines(
   );
   if (!rec) return null;
   if (rec.agency && type !== 'disbursements') return null;
-  // The agency row's own summary (the THC billed first), else the services' summary.
   const rows = await queryRows<
-    BillingLineInput & {
-      description: string;
-      mark: string;
-      ledgerType: string | null;
-      own: boolean;
-    }
+    BillingLineInput & { description: string; mark: string; ledgerType: string | null }
   >(
     db,
     sql`SELECT l.description, l.qty::text AS qty, coalesce(l.unit, '') AS unit,
                l.unit_price::text AS "unitPrice", coalesce(l.mark, '') AS mark,
-               l.ledger_type AS "ledgerType", a.kind = 'AGENCY' AS own
+               l.ledger_type AS "ledgerType"
         FROM record_summary_lines l JOIN record_summaries t ON t.id = l.record_summary_id
-        JOIN accounting_records a ON a.id = t.accounting_record_id
-          AND (a.kind = 'SERVICE' OR a.id = ${recordId})
+        JOIN accounting_records a ON a.id = t.accounting_record_id AND a.kind = 'SERVICE'
         WHERE a.declaration_id = (SELECT declaration_id FROM accounting_records WHERE id = ${recordId})
           AND t.status = 'ISSUED' AND t.review_status = 'CHECKED'
         ORDER BY l.line_no`,
   );
-  const own = rec.agency && rows.some((l) => l.own);
   const want = type === 'disbursements' ? 'DIS' : 'DN';
-  const keep = (l: {
-    description: string;
-    mark: string;
-    ledgerType: string | null;
-    own: boolean;
-  }) =>
-    own
-      ? l.own
-      : rec.agency
-        ? isThcLine(l.description)
-        : recordSummaryLedgerGroup(l.description, l.mark, l.ledgerType) === want &&
-          !(rec.apart && isThcLine(l.description));
+  const keep = (l: { description: string; mark: string; ledgerType: string | null }) =>
+    rec.agency
+      ? isThcLine(l.description)
+      : recordSummaryLedgerGroup(l.description, l.mark, l.ledgerType) === want &&
+        !(rec.apart && isThcLine(l.description));
   const lines = rows
     .filter((l) => Number(l.unitPrice) > 0 && keep(l))
-    .map(({ own: _own, ...l }) => ({
+    .map((l) => ({
       ...l,
       qty: n(String(l.qty)),
       unit: billingUnit(l.description, l.unit),

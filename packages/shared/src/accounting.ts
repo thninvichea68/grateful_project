@@ -49,39 +49,6 @@ export const fmtVatPercent = (percent: Decimalish): string =>
 export const vatLabel = (percent: Decimalish = DEFAULT_VAT_PERCENT): string =>
   `VAT ${fmtVatPercent(percent)}%`;
 
-/** A tax invoice's own tax names, set in place of VAT (e.g. ពន្ធកាត់ទុក / WHT). */
-export interface TaxNames {
-  taxNameKm?: string | null | undefined;
-  taxNameEn?: string | null | undefined;
-}
-
-/**
- * How a tax invoice prints its tax, at its percent: VAT ("អាករ 10%" / "VAT (10%)" over the
- * column, "អាករលើតម្លៃបន្ថែម (VAT 10%)" beside the total), or the names it was given instead
- * ("ពន្ធកាត់ទុក (15%)"). `short` is the editor's one-line label.
- */
-export function taxInvoiceLabels(
-  percent: Decimalish = DEFAULT_VAT_PERCENT,
-  names: TaxNames = {},
-): { columnKm: string; columnEn: string; total: string; short: string } {
-  const p = fmtVatPercent(percent);
-  const km = names.taxNameKm?.trim() ?? '';
-  const en = names.taxNameEn?.trim() ?? '';
-  if (!km && !en)
-    return {
-      columnKm: `អាករ ${p}%`,
-      columnEn: `VAT (${p}%)`,
-      total: `អាករលើតម្លៃបន្ថែម (VAT ${p}%)`,
-      short: vatLabel(percent),
-    };
-  return {
-    columnKm: km ? `${km} (${p}%)` : '',
-    columnEn: en ? `${en} (${p}%)` : '',
-    total: km && en ? `${km} (${en} ${p}%)` : `${km || en} (${p}%)`,
-    short: `${en || km} ${p}%`,
-  };
-}
-
 const vatOf = (amount: number, percent: Decimalish) => round2((amount * toNumber(percent)) / 100);
 
 export interface LedgerInput {
@@ -300,27 +267,11 @@ export const PER_SET_CHARGES = [
   'DOCUMENT FEE',
 ];
 
-/** Short and older forms of a container size and their full name (20G → 20GP, 40H → 40HQ). */
-const SIZE_TYPE: Record<string, string> = { G: 'GP', GP: 'GP', H: 'HQ', HQ: 'HQ', HC: 'HQ' };
+/** "40HQ" → "40'HQ", the unit container charges are billed in. */
+export const containerUnit = (size: string): string => size.trim().replace(/^(\d+)'?/, "$1'");
 
 /**
- * A container size in full, with no apostrophe, as every bill shows it: "40'HQ", "40H" → 40HQ,
- * "20'GP", "20G" → 20GP, "40G" → 40GP, "45H" → 45HQ. A 20-foot is always a GP ("20H" was an
- * old misprint of it). Several ("40H,20G") come out as "40HQ, 20GP". Anything else is left
- * as it is (a bare "40'" has no type to add).
- */
-export function containerUnit(size: string): string {
-  const parts = size.split(',').map((p) => p.trim());
-  const full = parts.map((p) => {
-    const m = /^(\d{2})\s*'?\s*(GP|HQ|HC|G|H)$/i.exec(p);
-    if (!m) return p;
-    return `${m[1]}${m[1] === '20' ? 'GP' : SIZE_TYPE[m[2]!.toUpperCase()]}`;
-  });
-  return full.join(', ');
-}
-
-/**
- * The unit a shipment's charges are billed in: its container size (40HQ), or SHIP for air,
+ * The unit a shipment's charges are billed in: its container size ("40'HQ"), or SHIP for air,
  * LCL and anything without a size.
  */
 export function shipmentChargeUnit(s: {
@@ -346,7 +297,7 @@ export function chargeLineUnit(description: string | null | undefined, shipUnit:
 }
 
 /**
- * A unit that follows the shipment (SHIP, SET or a container size: 20GP, 40HQ, 40'). Others
+ * A unit that follows the shipment (SHIP, SET or a container size: 20GP, 40'HQ, 40'). Others
  * (DAY, CBM, TRUCK 5T…) were picked on purpose and are left alone.
  */
 export const isShipmentUnit = (unit: string | null | undefined): boolean =>
@@ -359,8 +310,8 @@ const BILLING_UNITS: [RegExp, string][] = [
 ];
 
 /**
- * A tax invoice, DIS or debit note line's U/M: the container size in full (40HQ, 20GP; never
- * 40'HQ or 40H), SHIP for air / LCL, TRUCK for the increased trucking fee, SHIP for service
+ * A tax invoice, DIS or debit note line's U/M as on GS's sheets: the container size short
+ * ("40'HQ" → 40H), SHIP for air / LCL, TRUCK for the increased trucking fee, SHIP for service
  * taxation. A unit picked on purpose (DAY, CBM…) stays.
  */
 export function billingUnit(
@@ -368,12 +319,13 @@ export function billingUnit(
   unit: string | null | undefined,
 ): string {
   const u = (unit ?? '').trim();
-  if (!isShipmentUnit(u)) return containerUnit(u);
-  // Typed in the sheet's short form (40H, 40G…): the user set it, keep the size (in full).
-  if (/^\d{2}[A-Z]$/i.test(u)) return containerUnit(u.toUpperCase());
+  if (!isShipmentUnit(u)) return u;
+  // Already in the sheet's short form (40H, 40G…): the user set it, keep it.
+  if (/^\d{2}[A-Z]$/i.test(u)) return u.toUpperCase();
   const fixed = BILLING_UNITS.find(([re]) => re.test((description ?? '').trim()));
   if (fixed) return fixed[1];
-  return containerUnit(u.toUpperCase());
+  const size = /^(\d{2})'?\s*[A-Z]{0,2}$/i.exec(u);
+  return size ? `${size[1]}H` : u.toUpperCase();
 }
 
 /** A line's unit once the shipment's unit or the line's description changed. */

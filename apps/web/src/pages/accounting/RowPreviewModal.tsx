@@ -105,7 +105,7 @@ export default function RowPreviewModal({
             <PackPrintMenu
               clientId={clientId}
               month={month}
-              record={{ id: row.recordId, label: row.declareNo ?? row.shipmentReference }}
+              record={{ id: row.recordId, label: row.declareNo }}
               className={v.toolBtn}
             >
               Print

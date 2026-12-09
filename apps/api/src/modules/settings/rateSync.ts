@@ -7,7 +7,6 @@ import { exchangeRates, settings } from '../../db/schema';
 import { audit } from '../../lib/audit';
 import { logger } from '../../lib/logger';
 import { queryRows } from '../../lib/listing';
-import { refreshExchangeRates } from '../accounting/docs';
 
 /**
  * Official USD→KHR rate from the Ministry of Economy and Finance open-data API
@@ -78,8 +77,6 @@ export async function syncExchangeRate(
           after: { ...row, source: 'MEF API', trigger },
           userId,
         });
-        // Entries and documents dated under this rate take it.
-        await refreshExchangeRates(tx, [rate.effectiveDate], userId);
       });
     status = { at, trigger, ok: true, ...rate, result };
   } catch (e) {

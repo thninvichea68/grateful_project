@@ -27,7 +27,6 @@ import {
   usePrefill,
   useQuotationRates,
   useRecordSummaryShipments,
-  useSetRecordSummaryDeclareNo,
   useSetRecordSummaryReview,
 } from '../../features/accounting';
 import { useLookups } from '../../features/hooks';
@@ -49,7 +48,6 @@ import { initialValues, priceOrZeroResolver, type Values } from './DocEditorPage
 import { DOC_STATUS_PILL } from './DocsListPage';
 import { REVIEW, REVIEW_PILL, checkIcon } from './CreditNotesReview';
 import { SummaryReviseModal } from './ExpenseToClients';
-import { ContainerSizeSelect } from './ContainerSizeSelect';
 import { DotsMenu, type MenuAction } from '../plans/CargoSection';
 import { AddNewSelect } from '../plans/AddNewSelect';
 import { fi } from '../plans/formIcons';
@@ -172,9 +170,6 @@ function RecordSummaryEditor({
     // No shipment picked yet: one empty row (a shipment brings its quoted charges).
     if (!doc && !prefill) v.lines = [blankLine(shipUnitOf(v))];
     if (!v.refType) v.refType = v.transportMode === 'AIR' ? 'HAWB_NO' : 'BILL_NO';
-    // By air the box is the flight no.: the shipping plan's, when none was typed.
-    const flight = ((doc ?? prefill)?.header as Record<string, unknown> | undefined)?.flightNo;
-    if (v.transportMode === 'AIR' && !v.containerNo && flight) v.containerNo = String(flight);
     // An unpriced line shows an empty box (placeholder 0.00), not a 0 to delete first.
     v.lines = v.lines.map((l) => (Number(l.unitPrice) ? l : { ...l, unitPrice: '' }));
     return v;
@@ -467,30 +462,6 @@ function RecordSummaryEditor({
       },
     );
   };
-  // Submitted (or approved) without a declare no.: Operations or accounting enter it later.
-  const setDeclareNo = useSetRecordSummaryDeclareNo();
-  const [lateDeclareNo, setLateDeclareNo] = useState('');
-  const needsDeclareNo =
-    doc?.status === 'ISSUED' &&
-    !doc.declareNo &&
-    !reopened &&
-    (can('recordsummaries:write') || can('accounting:write'));
-  const saveDeclareNo = () => {
-    if (!doc || !/^[IE] \d+$/.test(lateDeclareNo)) return;
-    setDeclareNo.mutate(
-      { id: doc.id, declareNo: lateDeclareNo },
-      {
-        onSuccess: ({ drafts }) => {
-          setLateDeclareNo('');
-          toast(
-            reviewStatus === 'CHECKED'
-              ? `${lateDeclareNo} saved: INV, DIS and DN are in the Monthly Ledger${drafts ? `; ${drafts} draft${drafts === 1 ? '' : 's'} made in Invoice to Clients` : ''}.`
-              : `${lateDeclareNo} saved on the record summary.`,
-          );
-        },
-      },
-    );
-  };
   /** Delete a draft, or a cancelled summary for good (it is already out of the ledger). */
   const remove = async () => {
     if (!doc) return;
@@ -618,11 +589,9 @@ function RecordSummaryEditor({
     );
   /**
    * INV / DIS / DN: frozen. They come from the Monthly Ledger (the server sends them live and
-   * ignores anything typed), given when the accountant checks the shipment's broker payment.
+   * ignores anything typed), given when the accountant checks the shipment's Chea payment.
    */
   const linked = !!defaults.accountingRecordId;
-  // The Invoice/THC summary billed before the services: a DIS only.
-  const agencyThc = doc?.header.agencyThc === 'true';
   const ledgerNo = (name: 'invNo' | 'disNo' | 'dnNo', label: string) =>
     item(
       label,
@@ -631,13 +600,7 @@ function RecordSummaryEditor({
         value={String(values[name] ?? '')}
         readOnly
         tabIndex={-1}
-        placeholder={
-          agencyThc && name !== 'disNo'
-            ? 'None: Invoice/THC DIS only'
-            : linked
-              ? 'Awaiting accountant approval'
-              : 'From the Monthly Ledger'
-        }
+        placeholder={linked ? 'Awaiting accountant approval' : 'From the Monthly Ledger'}
         title="Synced from the accountant's Monthly Ledger; it can't be typed here."
         aria-readonly
       />,
@@ -731,8 +694,7 @@ function RecordSummaryEditor({
                 >
                   {icons.edit({})}
                 </button>
-                {/* Approved earlier but never reached the Monthly Ledger: approve it again. */}
-                {(reviewStatus !== 'CHECKED' || !doc.accountingRecordId) && (
+                {reviewStatus !== 'CHECKED' && (
                   <button
                     type="button"
                     className={s.submit}
@@ -767,44 +729,7 @@ function RecordSummaryEditor({
             </p>
           </div>
         )}
-        {needsDeclareNo && (
-          <div className={`${s.banner} ${s.bannerRevise}`} role="status">
-            <div className={s.bannerHead}>
-              <b>No declare no. yet</b>
-            </div>
-            <p className={s.bannerHint}>
-              {reviewStatus === 'CHECKED'
-                ? 'Approved: it is in the Monthly Ledger and Invoice to Clients on its date. Enter the declare no. once customs gives it (here or on the shipping plan).'
-                : 'Accounting can approve it on its date; enter the declare no. once customs gives it.'}
-            </p>
-            <form
-              className={r.declareRow}
-              onSubmit={(e) => {
-                e.preventDefault();
-                saveDeclareNo();
-              }}
-            >
-              <input
-                className="form-field-box"
-                placeholder="e.g. I 122050"
-                aria-label="Declare no"
-                value={lateDeclareNo}
-                onChange={(e) => {
-                  maskDeclareNo(e);
-                  setLateDeclareNo(e.target.value);
-                }}
-              />
-              <button
-                type="submit"
-                className={s.submit}
-                disabled={setDeclareNo.isPending || !/^[IE] \d+$/.test(lateDeclareNo)}
-              >
-                Save declare no
-              </button>
-            </form>
-          </div>
-        )}
-        <ErrorBanner error={action.error ?? setReview.error ?? setDeclareNo.error} />
+        <ErrorBanner error={action.error ?? setReview.error} />
         {supportDocs && doc && (
           <SupportDocumentsModal
             title={`Record summary ${doc.declareNo ?? ''}`.trim()}
@@ -1034,15 +959,19 @@ function RecordSummaryEditor({
                   )}
                   {text('blNo', 'Number')}
                 </div>
-                {text('containerNo', values.transportMode === 'AIR' ? 'Flight no' : 'Container no')}
+                {text('containerNo', 'Container no')}
               </div>
               <div className={r.grid3}>
                 {item(
                   'Container size',
-                  <ContainerSizeSelect
-                    value={values.containerSize as string | undefined}
-                    onChange={(v) => setValue('containerSize', v, { shouldDirty: true })}
-                  />,
+                  <select className="form-select-box" {...register('containerSize')}>
+                    <option value="">—</option>
+                    {CONTAINER_SIZES.map((v) => (
+                      <option key={v} value={v}>
+                        {v.replace(/^(\d+)/, "$1' ")}
+                      </option>
+                    ))}
+                  </select>,
                 )}
                 {item(
                   'Gross weight (kg)',

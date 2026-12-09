@@ -1,21 +1,13 @@
 import { and, eq, sql } from 'drizzle-orm';
-import {
-  isThcLine,
-  ledgerInputSchema,
-  lineAmount,
-  sumMoney,
-  toMoneyString,
-  type AgencyCandidate,
-  type Decimalish,
-} from '@gs/shared';
+import { toMoneyString, type AgencyCandidate } from '@gs/shared';
 import type { Request } from 'express';
 import type { DbOrTx, Tx } from '../../db/client';
-import { accountingRecords, customsDeclarations } from '../../db/schema';
+import { accountingRecords } from '../../db/schema';
 import { audit } from '../../lib/audit';
 import { businessRule, conflict } from '../../lib/errors';
 import { issueDateFor } from '../../lib/issueDate';
 import { queryRows } from '../../lib/listing';
-import { insertLedger, rateOn, recompute, vatRateOn } from './ledger';
+import { rateOn, recompute, vatRateOn } from './ledger';
 import { DECLARE_MONTH_FROM } from './ledgerDate';
 import { assignNumbers, resequence } from './numbers';
 
@@ -33,7 +25,6 @@ interface Shipment {
   declarationId: string;
   clientId: string;
   portId: string | null;
-  /** The declaration no., else (pending) the shipment reference: for messages. */
   declareNo: string;
   declareDate: string;
   thcDate: string | null;
@@ -61,7 +52,7 @@ async function shipmentOf(tx: Tx, serviceId: string): Promise<Shipment | undefin
   const [s] = await queryRows<Shipment>(
     tx,
     sql`SELECT a.declaration_id AS "declarationId", a.client_id AS "clientId", a.port_id AS "portId",
-               coalesce(d.declare_no, s.reference) AS "declareNo", to_char(d.declare_date, 'YYYY-MM-DD') AS "declareDate",
+               d.declare_no AS "declareNo", to_char(d.declare_date, 'YYYY-MM-DD') AS "declareDate",
                to_char(s.thc_hbl_date, 'YYYY-MM-DD') AS "thcDate", c.thc_billed_apart AS "thcBilledApart",
                g.id AS "agencyId", to_char(g.inv_date, 'YYYY-MM-DD') AS "agencyDate", g.dis_no AS "agencyDisNo"
         FROM accounting_records a JOIN customs_declarations d ON d.id = a.declaration_id
@@ -90,8 +81,6 @@ export async function syncAgencyLine(
   // Its DIS already went out in the paid month ("+ Invoice/THC DIS"): it stays as issued,
   // and the services leave the THC out.
   if (s.agencyId && (await issuedDisOf(tx, s.agencyId))) return true;
-  // It has a record summary of its own (the THC billed first): that one decides it.
-  if (s.agencyId && (await hasLiveSummary(tx, s.agencyId))) return true;
   // Dated by the shipping plan's Invoice / THC Date; one opened by hand keeps its own date.
   const date = s.thcBilledApart && billedApart(s.declareDate, s.thcDate) ? s.thcDate : s.agencyDate;
   const apart = thc > 0 && s.thcBilledApart && billedApart(s.declareDate, date);
@@ -192,99 +181,28 @@ async function issuedDisOf(tx: Tx, agencyId: string): Promise<string | null> {
 }
 
 /**
- * The client's shipments that "+ Invoice/THC DIS" can bill in `month` (YYYY-MM), with no agency
- * row yet: declared in a later month (from DECLARE_MONTH_FROM on); a declaration still pending
- * (no number, its date an estimate) dated after the month; and shipments not declared yet, for
- * which an estimated declare date is asked.
+ * The client's declarations that "+ Invoice/THC DIS" can bill in `month` (YYYY-MM): declared
+ * in a later month (from DECLARE_MONTH_FROM on), with no agency row yet.
  */
 export async function agencyCandidates(
   tx: DbOrTx,
   clientId: string,
   month: string,
 ): Promise<AgencyCandidate[]> {
-  const rows = await queryRows<AgencyCandidate & { rank: number }>(
+  return queryRows<AgencyCandidate>(
     tx,
-    sql`SELECT * FROM (
-          SELECT d.id AS "declarationId", s.id AS "shipmentId", d.declare_no AS "declareNo",
-                 to_char(d.declare_date, 'YYYY-MM-DD') AS "declareDate", s.reference AS "shipmentReference",
-                 s.hbl_no AS hbl, to_char(s.thc_hbl_date, 'YYYY-MM-DD') AS "thcDate",
-                 CASE WHEN d.declare_no IS NULL THEN 1 ELSE 0 END AS rank
-          FROM customs_declarations d JOIN shipments s ON s.id = d.shipment_id AND s.deleted_at IS NULL
-          JOIN clients c ON c.id = s.client_id AND c.thc_billed_apart
-          WHERE s.client_id = ${clientId}
-            AND to_char(d.declare_date, 'YYYY-MM') > ${month}
-            AND (d.declare_no IS NULL OR d.declare_date >= ${DECLARE_MONTH_FROM}::date)
-            AND NOT EXISTS (SELECT 1 FROM accounting_records g WHERE g.declaration_id = d.id AND g.kind = 'AGENCY')
-          UNION ALL
-          SELECT NULL, s.id, NULL, NULL, s.reference, s.hbl_no, to_char(s.thc_hbl_date, 'YYYY-MM-DD'), 2
-          FROM shipments s JOIN clients c ON c.id = s.client_id AND c.thc_billed_apart
-          WHERE s.client_id = ${clientId} AND s.deleted_at IS NULL
-            AND s.created_at >= ${DECLARE_MONTH_FROM}::date
-            AND NOT EXISTS (SELECT 1 FROM customs_declarations y WHERE y.shipment_id = s.id)
-        ) x
-        ORDER BY rank, "declareDate", "declareNo", "shipmentReference" DESC
+    sql`SELECT d.id AS "declarationId", d.declare_no AS "declareNo",
+               to_char(d.declare_date, 'YYYY-MM-DD') AS "declareDate", s.reference AS "shipmentReference",
+               s.hbl_no AS hbl, to_char(s.thc_hbl_date, 'YYYY-MM-DD') AS "thcDate"
+        FROM customs_declarations d JOIN shipments s ON s.id = d.shipment_id AND s.deleted_at IS NULL
+        JOIN clients c ON c.id = s.client_id AND c.thc_billed_apart
+        WHERE s.client_id = ${clientId} AND d.declare_no IS NOT NULL
+          AND d.declare_date >= ${DECLARE_MONTH_FROM}::date
+          AND to_char(d.declare_date, 'YYYY-MM') > ${month}
+          AND NOT EXISTS (SELECT 1 FROM accounting_records g WHERE g.declaration_id = d.id AND g.kind = 'AGENCY')
+        ORDER BY d.declare_date, d.declare_no
         LIMIT 200`,
   );
-  return rows.map(({ rank: _rank, ...c }) => c);
-}
-
-/**
- * The declaration "+ Invoice/THC DIS" bills on: the one chosen (a pending one takes the new
- * estimated declare date when one is given), or for a shipment not declared yet a pending
- * declaration (no number) opened on the estimated declare date. The number is entered on the
- * shipment later.
- */
-async function agencyDeclaration(
-  tx: Tx,
-  clientId: string,
-  input: { declarationId?: string; shipmentId?: string; declareDate?: string },
-  req: Request,
-): Promise<string> {
-  if (input.declarationId) {
-    if (input.declareDate)
-      await tx.execute(
-        sql`UPDATE customs_declarations SET declare_date = ${input.declareDate}
-            WHERE id = ${input.declarationId} AND declare_no IS NULL`,
-      );
-    return input.declarationId;
-  }
-  const [s] = await queryRows<{
-    clientId: string;
-    portId: string | null;
-    reference: string;
-    declarations: number;
-  }>(
-    tx,
-    sql`SELECT s.client_id AS "clientId", s.clearance_port_id AS "portId", s.reference,
-               (SELECT count(*)::int FROM customs_declarations y WHERE y.shipment_id = s.id) AS declarations
-        FROM shipments s WHERE s.id = ${input.shipmentId!} AND s.deleted_at IS NULL`,
-  );
-  if (!s || s.clientId !== clientId)
-    throw businessRule('The shipment was not found for this client');
-  if (s.declarations)
-    throw conflict(`${s.reference} has a declaration already: choose it from the list`);
-  const [d] = await tx
-    .insert(customsDeclarations)
-    .values({
-      shipmentId: input.shipmentId!,
-      declareNo: null,
-      declareDate: input.declareDate!,
-      portId: s.portId,
-      createdById: req.auth!.userId,
-    })
-    .returning();
-  await audit(
-    tx,
-    {
-      action: 'CREATE',
-      entity: 'customs_declaration',
-      entityId: d!.id,
-      after: d,
-      reason: `Pending declaration of ${s.reference} (declare date estimated ${input.declareDate}) for its Invoice/THC DIS`,
-    },
-    req,
-  );
-  return d!.id;
 }
 
 /**
@@ -296,16 +214,14 @@ async function agencyDeclaration(
 export async function openAgencyLine(
   tx: Tx,
   clientId: string,
-  input: { declarationId?: string; shipmentId?: string; declareDate?: string; date: string },
+  input: { declarationId: string; date: string },
   req: Request,
 ): Promise<string> {
-  const declarationId = await agencyDeclaration(tx, clientId, input, req);
   const [d] = await queryRows<{
     clientId: string;
     portId: string | null;
     declareNo: string | null;
-    declareDate: string | null;
-    reference: string;
+    declareDate: string;
     thcBilledApart: boolean;
     agencyDisNo: string | null;
     agencyId: string | null;
@@ -314,20 +230,18 @@ export async function openAgencyLine(
     tx,
     sql`SELECT s.client_id AS "clientId", coalesce(d.port_id, s.clearance_port_id) AS "portId",
                d.declare_no AS "declareNo", to_char(d.declare_date, 'YYYY-MM-DD') AS "declareDate",
-               s.reference, c.thc_billed_apart AS "thcBilledApart", g.id AS "agencyId", g.dis_no AS "agencyDisNo",
+               c.thc_billed_apart AS "thcBilledApart", g.id AS "agencyId", g.dis_no AS "agencyDisNo",
                (SELECT t.dis_no FROM accounting_records a JOIN disbursements t ON t.accounting_record_id = a.id
                  WHERE a.declaration_id = d.id AND a.kind = 'SERVICE' AND t.status = 'ISSUED' LIMIT 1) AS "serviceDisIssued"
         FROM customs_declarations d JOIN shipments s ON s.id = d.shipment_id AND s.deleted_at IS NULL
         JOIN clients c ON c.id = s.client_id
         LEFT JOIN accounting_records g ON g.declaration_id = d.id AND g.kind = 'AGENCY'
-        WHERE d.id = ${declarationId}`,
+        WHERE d.id = ${input.declarationId}`,
   );
   if (!d || d.clientId !== clientId)
     throw businessRule('The declaration was not found for this client');
-  // Still pending (no number): billed on its estimated declare date, numbered on the shipment later.
-  if (!d.declareDate) throw businessRule('Enter the estimated declare date');
-  const declareDate = d.declareDate;
-  d.declareNo ??= `${d.reference} (declare no. pending)`;
+  if (!d.declareNo)
+    throw businessRule('The declaration no. is still pending: enter it on the shipment first');
   if (d.agencyId)
     throw conflict(
       `${d.declareNo} already has its Invoice/THC DIS${d.agencyDisNo ? ` (${d.agencyDisNo})` : ''}`,
@@ -336,9 +250,9 @@ export async function openAgencyLine(
     throw businessRule(
       "This client's THC is billed with the services in the declare month (client setting)",
     );
-  if (input.date < DECLARE_MONTH_FROM || input.date.slice(0, 7) >= declareDate.slice(0, 7))
+  if (input.date < DECLARE_MONTH_FROM || input.date.slice(0, 7) >= d.declareDate.slice(0, 7))
     throw businessRule(
-      `The Invoice/THC DIS date must be in a month before ${d.declareNo}'s declare date (${declareDate})`,
+      `The Invoice/THC DIS date must be in a month before ${d.declareNo}'s declare date (${d.declareDate})`,
     );
   if (d.serviceDisIssued)
     throw businessRule(
@@ -348,7 +262,7 @@ export async function openAgencyLine(
   const [row] = await tx
     .insert(accountingRecords)
     .values({
-      declarationId,
+      declarationId: input.declarationId,
       kind: 'AGENCY',
       clientId,
       portId: d.portId,
@@ -369,7 +283,7 @@ export async function openAgencyLine(
       entity: 'accounting_record',
       entityId: row!.id,
       after: row,
-      reason: `Agency invoice / THC of ${d.declareNo} billed on ${input.date}, before its declaration (${declareDate})`,
+      reason: `Agency invoice / THC of ${d.declareNo} billed on ${input.date}, before its declaration (${d.declareDate})`,
     },
     req,
   );
@@ -501,21 +415,6 @@ export async function separateAgencyDis(tx: Tx, serviceId: string, req: Request)
   await tx.execute(
     sql`UPDATE disbursements SET accounting_record_id = ${row!.id} WHERE id = ${dis.id}`,
   );
-  // A record summary of the THC alone goes with it; the services get a summary of their own.
-  for (const r of await queryRows<{ id: string }>(
-    tx,
-    sql`SELECT id FROM record_summaries WHERE accounting_record_id = ${serviceId} AND status <> 'VOID'`,
-  )) {
-    const lines = await queryRows<SummaryLine>(
-      tx,
-      sql`SELECT description, qty::text AS qty, unit_price::text AS "unitPrice"
-          FROM record_summary_lines WHERE record_summary_id = ${r.id}`,
-    );
-    if (thcOnly(lines))
-      await tx.execute(
-        sql`UPDATE record_summaries SET accounting_record_id = ${row!.id} WHERE id = ${r.id}`,
-      );
-  }
   await recompute(tx, row!.id);
   await recompute(tx, serviceId);
   const [after] = await tx
@@ -547,151 +446,4 @@ export async function separateAgencyDis(tx: Tx, serviceId: string, req: Request)
   );
   await resequence(tx, req);
   return row!.id;
-}
-
-/** Whether a ledger row has a checked record summary (or one being revised) of its own. */
-async function hasLiveSummary(tx: Tx, recordId: string): Promise<boolean> {
-  const [r] = await queryRows<{ id: string }>(
-    tx,
-    sql`SELECT id FROM record_summaries WHERE accounting_record_id = ${recordId}
-          AND status = 'ISSUED' AND review_status IN ('CHECKED', 'REVISION_REQUESTED') LIMIT 1`,
-  );
-  return !!r;
-}
-
-type SummaryLine = { description: string; qty: Decimalish; unitPrice: Decimalish };
-const priced = (lines: SummaryLine[]) => lines.filter((l) => lineAmount(l.qty, l.unitPrice) > 0);
-
-/** A record summary that bills the agency invoice / THC alone: every priced line a THC / HBL fee. */
-export const thcOnly = (lines: SummaryLine[]): boolean => {
-  const p = priced(lines);
-  return p.length > 0 && p.every((l) => isThcLine(l.description));
-};
-
-/**
- * The ledger row a record summary belongs to. A shipment whose THC is billed in an earlier
- * month has two summaries: the THC alone on its AGENCY row (a DIS only, no tax invoice or
- * debit note), and the services on its SERVICE row (INV / DIS / DN in the declare month).
- * A THC-only summary goes to the agency row, any other summary to the services' row. With
- * `open` (on approval) a missing row is opened: the agency row when the shipping plan's
- * Invoice / THC Date is in a month before the declaration, the services' row always.
- * Returns `recordId` unchanged when nothing applies.
- */
-export async function summaryRecord(
-  tx: Tx,
-  summaryId: string | null,
-  recordId: string | null,
-  lines: SummaryLine[],
-  req: Request,
-  open = false,
-): Promise<string | null> {
-  if (!recordId) return recordId;
-  const [d] = await queryRows<{
-    declarationId: string;
-    clientId: string;
-    kind: 'SERVICE' | 'AGENCY';
-    declareDate: string;
-    thcDate: string | null;
-    thcBilledApart: boolean;
-    serviceId: string | null;
-    agencyId: string | null;
-    serviceTaken: boolean;
-    agencyTaken: boolean;
-    serviceDisIssued: boolean;
-  }>(
-    tx,
-    sql`SELECT a.declaration_id AS "declarationId", a.client_id AS "clientId", a.kind,
-               to_char(d.declare_date, 'YYYY-MM-DD') AS "declareDate",
-               to_char(s.thc_hbl_date, 'YYYY-MM-DD') AS "thcDate", c.thc_billed_apart AS "thcBilledApart",
-               v.id AS "serviceId", g.id AS "agencyId",
-               EXISTS (SELECT 1 FROM record_summaries r WHERE r.accounting_record_id = v.id
-                         AND r.status <> 'VOID' AND r.id IS DISTINCT FROM ${summaryId}::uuid) AS "serviceTaken",
-               EXISTS (SELECT 1 FROM record_summaries r WHERE r.accounting_record_id = g.id
-                         AND r.status <> 'VOID' AND r.id IS DISTINCT FROM ${summaryId}::uuid) AS "agencyTaken",
-               EXISTS (SELECT 1 FROM disbursements t WHERE t.accounting_record_id = v.id
-                         AND t.status = 'ISSUED') AS "serviceDisIssued"
-        FROM accounting_records a JOIN customs_declarations d ON d.id = a.declaration_id
-        JOIN shipments s ON s.id = d.shipment_id JOIN clients c ON c.id = a.client_id
-        LEFT JOIN accounting_records v ON v.declaration_id = a.declaration_id AND v.kind = 'SERVICE'
-        LEFT JOIN accounting_records g ON g.declaration_id = a.declaration_id AND g.kind = 'AGENCY'
-        WHERE a.id = ${recordId}`,
-  );
-  if (!d) return recordId;
-  if (thcOnly(lines)) {
-    if (d.agencyId) return d.agencyTaken ? recordId : d.agencyId;
-    // No agency row yet: opened when the THC was paid in a month before the declaration and
-    // the services have no DIS out that may hold it.
-    if (
-      open &&
-      d.kind === 'SERVICE' &&
-      d.thcBilledApart &&
-      !d.serviceDisIssued &&
-      billedApart(d.declareDate, d.thcDate) &&
-      d.thcDate < d.declareDate
-    )
-      return openAgencyLine(
-        tx,
-        d.clientId,
-        { declarationId: d.declarationId, date: d.thcDate },
-        req,
-      );
-    return recordId;
-  }
-  if (d.kind === 'SERVICE') return recordId;
-  if (d.serviceId) return d.serviceTaken ? recordId : d.serviceId;
-  return open
-    ? insertLedger(tx, ledgerInputSchema.parse({ declarationId: d.declarationId }), req)
-    : null;
-}
-
-/**
- * A THC-only record summary checked on the agency row: its total is the agency DIS (and the
- * THC cost), which takes a DIS number in its month's order. No tax invoice, no debit note.
- */
-export async function agencySummaryToLedger(
-  tx: Tx,
-  agencyId: string,
-  lines: SummaryLine[],
-  req: Request,
-): Promise<void> {
-  const p = priced(lines);
-  const total = toMoneyString(sumMoney(p.map((l) => lineAmount(l.qty, l.unitPrice))));
-  const thc = toMoneyString(
-    sumMoney(p.filter((l) => isThcLine(l.description)).map((l) => lineAmount(l.qty, l.unitPrice))),
-  );
-  const [before] = await tx
-    .select()
-    .from(accountingRecords)
-    .where(eq(accountingRecords.id, agencyId));
-  await tx
-    .update(accountingRecords)
-    .set({
-      invRevenue: '0',
-      thc,
-      disTotal: total,
-      dnTotal: '0',
-      updatedById: req.auth?.userId ?? null,
-    })
-    .where(eq(accountingRecords.id, agencyId));
-  await recompute(tx, agencyId);
-  const [after] = await tx
-    .select()
-    .from(accountingRecords)
-    .where(eq(accountingRecords.id, agencyId));
-  await audit(
-    tx,
-    {
-      action: 'UPDATE',
-      entity: 'accounting_record',
-      entityId: agencyId,
-      before,
-      after,
-      reason: 'Invoice / THC record summary checked: billed on its own DIS',
-    },
-    req,
-  );
-  if (!before?.disNo) {
-    await assignNumbers(tx, agencyId, req, ['DIS']);
-    await resequence(tx, req);
-  }
 }

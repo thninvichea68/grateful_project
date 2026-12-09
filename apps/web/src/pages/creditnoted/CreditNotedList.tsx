@@ -14,7 +14,7 @@ import { InboxTable, InboxToggle } from './Inbox';
 import { PackMenu } from './PackMenu';
 import { packFilters } from './creditNotePack';
 import { REVIEW } from '../accounting/CreditNotesReview';
-// Same look as Accounting → Broker Payments.
+// Same look as Accounting → Chea Payments.
 import s from '../accounting/CreditNotesReview.module.css';
 
 const BASE = '/credit-noted';

@@ -364,19 +364,6 @@ export function useSetRecordSummaryReview() {
   });
 }
 
-/** The declare no. of a submitted record summary that went in without one (fills the ledger once approved). */
-export function useSetRecordSummaryDeclareNo() {
-  const invalidate = useInvalidateAccounting();
-  return useMutation({
-    mutationFn: ({ id, declareNo }: { id: string; declareNo: string }) =>
-      api<{ drafts?: number }>(`/accounting/docs/record-summaries/${id}/declare-no`, {
-        method: 'PATCH',
-        json: { declareNo },
-      }),
-    onSuccess: invalidate,
-  });
-}
-
 /** My Credit Note inbox (messages from accounting). */
 export function useCreditNoteInbox(enabled = true) {
   return useQuery({
@@ -492,11 +479,6 @@ export interface CompanyInfo {
     onInvoice?: boolean | null;
   }[];
 }
-/** Khmer address line for letterheads: "អាស័យដ្ឋាន : …", once — the saved address may already carry the label. */
-export function khmerAddressLine(addressKm?: string | null): string {
-  const body = (addressKm ?? '').replace(/^\s*(អាសយដ្ឋាន|អាស័យដ្ឋាន)\s*[:：]?\s*/u, '');
-  return `អាស័យដ្ឋាន : ${body}`;
-}
 export function useCompany() {
   return useQuery({
     queryKey: ['meta', 'company'],
@@ -511,16 +493,6 @@ export function useVatRates() {
     queryKey: ['meta', 'vat-rates'],
     queryFn: () => api<VatRate[]>('/meta/vat-rates'),
     staleTime: 10 * 60_000,
-  });
-}
-
-/** The USD→KHR rate in force on a date (Settings → Exchange rates): a document's rate follows its date. */
-export function useExchangeRateOn(date: string | null | undefined) {
-  return useQuery({
-    queryKey: ['meta', 'exchange-rate', date],
-    queryFn: () => api<{ date: string; usdToKhr: string }>(`/meta/exchange-rate?date=${date}`),
-    enabled: !!date && /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/.test(date),
-    staleTime: 60_000,
   });
 }
 

@@ -1,6 +1,5 @@
 import request from 'supertest';
 import ExcelJS from 'exceljs';
-import { sql } from 'drizzle-orm';
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import type { RoleCode } from '@gs/shared';
 import { createApp } from '../../app';
@@ -310,7 +309,7 @@ describe('monthly ledger', () => {
   });
 });
 
-describe('clear fee payments to the broker', () => {
+describe('clear fee payments to Chea', () => {
   const URL = '/api/v1/accounting/clear-fee-payments';
 
   it("pays a month's clear fee in parts and shows the balance (negative = overpaid)", async () => {
@@ -496,7 +495,7 @@ describe('clear fee payments to the broker', () => {
 });
 
 describe('billing documents', () => {
-  /** The ledger row with the example amounts, approved in Broker Payments (so it has numbers). */
+  /** The ledger row with the example amounts, approved in Chea Payments (so it has numbers). */
   async function ledgerRow(clientId = b.jr.id, declareNo = 'I 122050', date = '2026-08-21') {
     const h = await as('ACCOUNTANT');
     const declarationId = await declaration(clientId, declareNo, date);
@@ -522,51 +521,6 @@ describe('billing documents', () => {
       .expect(200);
     return res.body as { id: string };
   }
-
-  it('a corrected exchange rate refreshes the ledger entry and documents dated under it', async () => {
-    const h = await as('ACCOUNTANT');
-    const rec = await ledgerRow();
-    const pre = (
-      await request(app)
-        .get('/api/v1/accounting/docs/tax-invoices/prefill')
-        .query({ recordId: rec.id })
-        .set(h)
-    ).body;
-    const inv = await request(app).post('/api/v1/accounting/docs/tax-invoices').set(h).send(pre);
-    expect(inv.body.header.exchangeRate).toBe('4030.0000');
-    // Any signed-in user reads the rate of a date (the editor's rate follows its date).
-    expect(
-      (await request(app).get('/api/v1/meta/exchange-rate').query({ date: '2026-08-24' }).set(h))
-        .body,
-    ).toEqual({ date: '2026-08-24', usdToKhr: '4030.0000' });
-
-    const admin = await as('ADMIN');
-    await request(app)
-      .post('/api/v1/settings/exchange-rates')
-      .set(admin)
-      .send({ effectiveDate: '2026-08-01', usdToKhr: '4100' })
-      .expect(201);
-    const doc = (
-      await request(app).get(`/api/v1/accounting/docs/tax-invoices/${inv.body.id}`).set(h)
-    ).body;
-    expect(doc.header.exchangeRate).toBe('4100.0000');
-    expect(doc.totals.totalKhr).toBe('834350'); // 203.50 × 4100
-    const rateOf = async () =>
-      (
-        await pool.query<{ r: string }>(
-          'SELECT exchange_rate::text AS r FROM accounting_records WHERE id = $1',
-          [rec.id],
-        )
-      ).rows[0]!.r;
-    expect(await rateOf()).toBe('4100.0000');
-    // A rate dated after it (September) leaves it alone.
-    await request(app)
-      .post('/api/v1/settings/exchange-rates')
-      .set(admin)
-      .send({ effectiveDate: '2026-09-01', usdToKhr: '4200' })
-      .expect(201);
-    expect(await rateOf()).toBe('4100.0000');
-  });
 
   it('tax invoice: prefill → create (GS26-001, VAT and KHR) → issue syncs the ledger → void reverses it', async () => {
     const h = await as('ACCOUNTANT');
@@ -692,43 +646,6 @@ describe('billing documents', () => {
     expect(next.body.number).toBe('GS26-002');
   });
 
-  it('a tax invoice can carry a tax of its own (ពន្ធកាត់ទុក 15%) in place of VAT', async () => {
-    const h = await as('ACCOUNTANT');
-    const rec = await ledgerRow(); // invoice date 2026-08-24, VAT 10%
-    const pre = (
-      await request(app)
-        .get('/api/v1/accounting/docs/tax-invoices/prefill')
-        .query({ recordId: rec.id })
-        .set(h)
-    ).body;
-    const created = await request(app)
-      .post('/api/v1/accounting/docs/tax-invoices')
-      .set(h)
-      .send({ ...pre, taxNameKm: 'ពន្ធកាត់ទុក', taxNameEn: 'WHT', taxPercent: '15' });
-    expect(created.status).toBe(201);
-    expect(created.body.header).toMatchObject({
-      taxNameKm: 'ពន្ធកាត់ទុក',
-      taxNameEn: 'WHT',
-      taxPercent: '15.00',
-      vatRate: '15.00',
-    });
-    expect(created.body.totals).toMatchObject({
-      subtotal: '185.00',
-      vat: '27.75',
-      total: '212.75',
-    });
-    expect(created.body.lines[0]).toMatchObject({ vat: '27.75', amount: '212.75' });
-
-    // Taken off again: back to the VAT of the invoice date.
-    const back = await request(app)
-      .put(`/api/v1/accounting/docs/tax-invoices/${created.body.id}`)
-      .set(h)
-      .send({ ...pre, taxNameKm: '', taxNameEn: '', taxPercent: '' });
-    expect(back.status).toBe(200);
-    expect(back.body.header).toMatchObject({ taxNameKm: null, taxPercent: null, vatRate: '10.00' });
-    expect(back.body.totals).toMatchObject({ vat: '18.50', total: '203.50' });
-  });
-
   it('a new VAT rate in Settings applies to documents made from then on, never to ones already made', async () => {
     const h = await as('ACCOUNTANT');
     const before = await ledgerRow(); // invoice date 2026-08-24, made at the standard 10%
@@ -835,53 +752,6 @@ describe('billing documents', () => {
       });
     expect(res.body).toMatchObject({ number: 'DIS001' });
     expect(res.body.totals).toMatchObject({ total: '21.25', vat: '0.00', totalKhr: '85638' });
-  });
-
-  it('a disbursement lists the HBL / THC fee first, then the customs processing fee', async () => {
-    const h = await as('ACCOUNTANT');
-    const rec = await ledgerRow();
-    const pre = (
-      await request(app)
-        .get('/api/v1/accounting/docs/disbursements/prefill')
-        .query({ recordId: rec.id })
-        .set(h)
-    ).body;
-    const order = async (id: string) =>
-      (await request(app).get(`/api/v1/accounting/docs/disbursements/${id}`).set(h)).body.lines.map(
-        (l: { description: string }) => l.description,
-      );
-    const res = await request(app)
-      .post('/api/v1/accounting/docs/disbursements')
-      .set(h)
-      .send({
-        ...pre,
-        lines: [
-          { description: 'LOLO AT PORT', qty: 1, unitPrice: '77' },
-          { description: 'CUSTOMS PROCESSING FEE', qty: 1, unitPrice: '21.25' },
-          { description: 'HBL FEE', qty: 1, unitPrice: '539' },
-        ],
-      })
-      .expect(201);
-    expect(await order(res.body.id)).toEqual(['HBL FEE', 'CUSTOMS PROCESSING FEE', 'LOLO AT PORT']);
-    await request(app)
-      .put(`/api/v1/accounting/docs/disbursements/${res.body.id}`)
-      .set(h)
-      .send({
-        ...pre,
-        lines: [
-          { description: 'CUSTOMS PROCESSING FEE', qty: 1, unitPrice: '21.25' },
-          { description: 'STORAGE', qty: 1, unitPrice: '5' },
-          { description: 'THC FEE', qty: 1, unitPrice: '120' },
-          { description: 'LOLO AT PORT', qty: 1, unitPrice: '77' },
-        ],
-      })
-      .expect(200);
-    expect(await order(res.body.id)).toEqual([
-      'THC FEE',
-      'CUSTOMS PROCESSING FEE',
-      'STORAGE',
-      'LOLO AT PORT',
-    ]);
   });
 
   it("a shipment's tax invoice, DIS and debit note follow each other's details", async () => {
@@ -992,72 +862,6 @@ describe('billing documents', () => {
     expect(list.body.data.find((r: { id: string }) => r.id === ship.id).totals.cbm).toBe('61.500');
   });
 
-  it('a debit note keeps its lines in the order given (its record summary order)', async () => {
-    const h = await as('ACCOUNTANT');
-    const rec = await ledgerRow();
-    const pre = (
-      await request(app)
-        .get('/api/v1/accounting/docs/debit-notes/prefill')
-        .query({ recordId: rec.id })
-        .set(h)
-    ).body;
-    const res = await request(app)
-      .post('/api/v1/accounting/docs/debit-notes')
-      .set(h)
-      .send({
-        ...pre,
-        lines: [
-          { description: 'TRUCKING', qty: 1, unitPrice: '150' },
-          { description: 'Increase trucking fee(65%)', qty: 1, unitPrice: '97.5' },
-          { description: 'document fee', qty: 1, unitPrice: '10' },
-          { description: 'LOLO AT PORT', qty: 1, unitPrice: '77' },
-          { description: 'EQMC FOR INV: JRA26061', qty: 1, unitPrice: '15' },
-          { description: 'APPLY CO FOR INV: JRA26061', qty: 1, unitPrice: '25' },
-        ],
-      })
-      .expect(201);
-    const doc = await request(app).get(`/api/v1/accounting/docs/debit-notes/${res.body.id}`).set(h);
-    // ...except the increase trucking fee, which is always the last line.
-    expect(doc.body.lines.map((l: { description: string }) => l.description)).toEqual([
-      'TRUCKING',
-      'document fee',
-      'LOLO AT PORT',
-      'EQMC FOR INV: JRA26061',
-      'APPLY CO FOR INV: JRA26061',
-      'Increase trucking fee(65%)',
-    ]);
-
-    // An export's debit note starts with the trucking fee and the LOLO empty container, the
-    // rest keep their order, and the increase trucking fee goes last.
-    await db.execute(sql`UPDATE shipments SET direction = 'EXPORT' WHERE id = (
-      SELECT d.shipment_id FROM accounting_records a
-      JOIN customs_declarations d ON d.id = a.declaration_id WHERE a.id = ${rec.id})`);
-    await request(app)
-      .put(`/api/v1/accounting/docs/debit-notes/${res.body.id}`)
-      .set(h)
-      .send({
-        ...pre,
-        lines: [
-          { description: 'HANDLING FEE', qty: 1, unitPrice: '35' },
-          { description: 'LOLO EMPTY CONTAINER', qty: 1, unitPrice: '49.5' },
-          { description: 'DOCUMENT FEE', qty: 1, unitPrice: '25' },
-          { description: 'INCREASE TRUCKING FEE (65%)', qty: 1, unitPrice: '58.5' },
-          { description: 'TRUCKING FEE', qty: 1, unitPrice: '260' },
-          { description: 'TRUCKING TO SECOND PLACE', qty: 1, unitPrice: '60' },
-        ],
-      })
-      .expect(200);
-    const exp = await request(app).get(`/api/v1/accounting/docs/debit-notes/${res.body.id}`).set(h);
-    expect(exp.body.lines.map((l: { description: string }) => l.description)).toEqual([
-      'TRUCKING FEE',
-      'LOLO EMPTY CONTAINER',
-      'HANDLING FEE',
-      'DOCUMENT FEE',
-      'TRUCKING TO SECOND PLACE',
-      'INCREASE TRUCKING FEE (65%)',
-    ]);
-  });
-
   it('debit notes take the ledger number (one per shipment); credit notes and record summaries prefill from the ledger', async () => {
     const h = await as('ACCOUNTANT');
     const rec = await ledgerRow();
@@ -1134,7 +938,7 @@ describe('billing documents', () => {
       subtotal: '203.50',
       mark: 'VAT 10%',
     });
-    expect(rs.body.lines[1]).toMatchObject({ description: 'HBL FEE', unit: '40HQ' });
+    expect(rs.body.lines[1]).toMatchObject({ description: 'HBL FEE', unit: "40'HQ" });
     // Per-set charges are billed by the SET whatever the container.
     expect(
       rs.body.lines.find((l: { description: string }) => l.description === 'DOCUMENT FEE').unit,
@@ -1591,9 +1395,9 @@ describe('billing documents', () => {
       .set(h)
       .send({ reviewStatus: 'CHECKED' });
     // Approved: numbered straight away, without waiting for its Credit Note, and the tax
-    // invoice draft made. Only a processing fee, so no DIS or debit note and no DIS / DN number.
+    // invoice draft made. Only a processing fee, so no debit note and no DN number.
     expect(checked.body).toMatchObject({
-      numbered: [{ declareNo: 'I 151809', numbers: [{ kind: 'INV' }] }],
+      numbered: [{ declareNo: 'I 151809', numbers: [{ kind: 'INV' }, { kind: 'DIS' }] }],
       drafts: 1,
     });
     const summary = async () =>
@@ -1628,179 +1432,6 @@ describe('billing documents', () => {
     expect((await summary()).header.invNo).toBe(invNo);
     const invoices = (await request(app).get('/api/v1/accounting/docs/tax-invoices').set(h)).body;
     expect(invoices.data.map((d: { number: string }) => d.number)).toEqual([invNo]);
-  });
-
-  it('a record summary is approved without a declare no. and is billed in Invoice to Clients', async () => {
-    const h = await as('ACCOUNTANT');
-    const admin = await as('ADMIN');
-    const plan = {
-      clientId: b.jr.id,
-      direction: 'IMPORT',
-      transportMode: 'SEA',
-      loadType: 'FCL',
-      clearancePortId: b.port.id,
-      originCountryIso2: 'KH',
-      hblNo: 'TBKKOS2610077',
-      eta: '2026-11-10',
-      containers: [{ containerNo: 'MRKU8974377', size: '40HQ' }],
-      invoices: [
-        { invoiceNo: 'INV-78', lines: [{ pcs: 10, ctns: '8', cbm: '3.5', grossWeightKg: '420' }] },
-      ],
-    };
-    const ship = await request(app)
-      .post('/api/v1/shipments')
-      .set(admin)
-      .send({ ...plan, declarations: [] });
-    expect(ship.status, JSON.stringify(ship.body)).toBe(201);
-    const pre = (
-      await request(app)
-        .get('/api/v1/accounting/docs/record-summaries/prefill')
-        .query({ shipmentId: ship.body.id })
-        .set(h)
-    ).body;
-    expect(pre.shipmentId).toBe(ship.body.id);
-    const rs = await request(app)
-      .post('/api/v1/accounting/docs/record-summaries')
-      .set(h)
-      .send(
-        typedLines({
-          ...pre,
-          summaryDate: '2026-11-26',
-          lines: [
-            {
-              description: 'IMPORT PROCESSING FEE',
-              qty: '1',
-              unit: 'SHIP',
-              unitPrice: '100',
-              mark: 'VAT 10%',
-            },
-          ],
-        }),
-      )
-      .expect(201);
-    await request(app)
-      .post(`/api/v1/accounting/docs/record-summaries/${rs.body.id}/issue`)
-      .set(h)
-      .expect(200);
-
-    // Approved on its date alone: the shipment's ledger row opens on a pending declaration,
-    // takes its numbers and gets its drafts, so it is billed in Invoice to Clients.
-    const checked = await request(app)
-      .patch(`/api/v1/accounting/docs/record-summaries/${rs.body.id}/review`)
-      .set(h)
-      .send({ reviewStatus: 'CHECKED' });
-    expect(checked.status, JSON.stringify(checked.body)).toBe(200);
-    expect(checked.body).toMatchObject({
-      numbered: [{ declareNo: ship.body.reference, numbers: [{ kind: 'INV' }] }],
-      drafts: 1,
-    });
-    const summary = async () =>
-      (await request(app).get(`/api/v1/accounting/docs/record-summaries/${rs.body.id}`).set(h))
-        .body;
-    const recordId = (await summary()).accountingRecordId;
-    expect(recordId).toBeTruthy();
-    expect((await summary()).header.invNo).toMatch(/^GS26-/);
-    const month = (
-      await request(app)
-        .get(`/api/v1/accounting/billing/${b.jr.id}`)
-        .query({ month: '2026-11' })
-        .set(h)
-    ).body;
-    expect(month.rows).toContainEqual(
-      expect.objectContaining({
-        recordId,
-        declareNo: null,
-        shipmentReference: ship.body.reference,
-      }),
-    );
-
-    // The shipping plan still saves with its declaration pending.
-    const saved = (await request(app).get(`/api/v1/shipments/${ship.body.id}`).set(admin)).body;
-    expect(saved.declarations).toMatchObject([{ declareNo: null, declareDate: '2026-11-26' }]);
-
-    // Entered later (Operations can too): it goes on the declaration and the summary.
-    const ops = await as('OPERATOR');
-    await request(app)
-      .patch(`/api/v1/accounting/docs/record-summaries/${rs.body.id}/declare-no`)
-      .set(ops)
-      .send({ declareNo: 'i 151877' })
-      .expect(200);
-    expect(await summary()).toMatchObject({ declareNo: 'I 151877', accountingRecordId: recordId });
-    expect(
-      (await request(app).get(`/api/v1/accounting/ledger/${recordId}`).set(h)).body,
-    ).toMatchObject({
-      declareNo: 'I 151877',
-      invRevenue: '100.00',
-    });
-    // Only once.
-    await request(app)
-      .patch(`/api/v1/accounting/docs/record-summaries/${rs.body.id}/declare-no`)
-      .set(h)
-      .send({ declareNo: 'I 151878' })
-      .expect(409);
-  });
-
-  it('a pending declaration typed on the shipping plan reaches its approved record summary', async () => {
-    const h = await as('ACCOUNTANT');
-    const admin = await as('ADMIN');
-    const ship = await request(app)
-      .post('/api/v1/shipments')
-      .set(admin)
-      .send({
-        clientId: b.jr.id,
-        direction: 'EXPORT',
-        transportMode: 'SEA',
-        loadType: 'FCL',
-        clearancePortId: b.port.id,
-        destinationCountryIso2: 'US',
-        hblNo: 'KHS26110999',
-        etd: '2026-11-20',
-        containers: [{ containerNo: 'MRKU8974399', size: '40HQ' }],
-        invoices: [
-          {
-            invoiceNo: 'INV-79',
-            lines: [{ pcs: 10, ctns: '8', cbm: '3.5', grossWeightKg: '420' }],
-          },
-        ],
-        declarations: [],
-      });
-    expect(ship.status, JSON.stringify(ship.body)).toBe(201);
-    const pre = (
-      await request(app)
-        .get('/api/v1/accounting/docs/record-summaries/prefill')
-        .query({ shipmentId: ship.body.id })
-        .set(h)
-    ).body;
-    const rs = await request(app)
-      .post('/api/v1/accounting/docs/record-summaries')
-      .set(h)
-      .send(typedLines({ ...pre, summaryDate: '2026-11-26' }))
-      .expect(201);
-    await request(app)
-      .post(`/api/v1/accounting/docs/record-summaries/${rs.body.id}/issue`)
-      .set(h)
-      .expect(200);
-    await request(app)
-      .patch(`/api/v1/accounting/docs/record-summaries/${rs.body.id}/review`)
-      .set(h)
-      .send({ reviewStatus: 'CHECKED' })
-      .expect(200);
-    const plan = (await request(app).get(`/api/v1/shipments/${ship.body.id}`).set(admin)).body;
-    const put = await request(app)
-      .put(`/api/v1/shipments/${ship.body.id}`)
-      .set(admin)
-      .send({
-        ...plan,
-        declarations: plan.declarations.map((d: Record<string, unknown>) => ({
-          ...d,
-          declareNo: 'E 345999',
-        })),
-      });
-    expect(put.status, JSON.stringify(put.body)).toBe(200);
-    expect(
-      (await request(app).get(`/api/v1/accounting/docs/record-summaries/${rs.body.id}`).set(h)).body
-        .declareNo,
-    ).toBe('E 345999');
   });
 
   it('a record summary revised after approval keeps its ledger amounts until approved again', async () => {
@@ -2070,7 +1701,7 @@ describe('customs broker: Credit Note only', () => {
     const draft = (await api('get', '/docs/credit-notes/prefill').query({ declarationId: declId }))
       .body;
     expect(draft).toMatchObject({ declareNo: 'I 122050', accountingRecordId: '' });
-    expect(draft.lines[0]).toMatchObject({ description: 'IMPORT-CLEARANCE', unit: '40HQ' });
+    expect(draft.lines[0]).toMatchObject({ description: 'IMPORT-CLEARANCE', unit: "40'HQ" });
     draft.lines = [{ description: 'IMPORT-CLEARANCE', qty: '1', unit: "40'", unitPrice: '115' }];
     const cn = await api('post', '/docs/credit-notes').send(draft);
     expect(cn.status).toBe(201);

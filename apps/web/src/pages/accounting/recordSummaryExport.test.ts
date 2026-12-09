@@ -89,21 +89,6 @@ describe('Record Summary', () => {
     expect(label({ transportMode: 'AIR', refType: 'BILL_NO' })).toBe('BL NO:');
   });
 
-  it('by air shows the FLIGHT NO in place of the container, else the shipping plan’s flight', () => {
-    const pair = (header: object) =>
-      recordSummaryHeader(
-        { ...doc, header: { ...doc.header, ...header } } as BillingDoc,
-        '',
-        '',
-      ).find(([k]) => k === 'FLIGHT NO:' || k === 'CTNR NO:');
-    expect(pair({})).toEqual(['CTNR NO:', 'MRKU8974303 (20GP)']);
-    expect(pair({ transportMode: 'AIR', containerNo: 'tk0053' })).toEqual(['FLIGHT NO:', 'TK0053']);
-    expect(pair({ transportMode: 'AIR', containerNo: '', flightNo: 'CZ 3054' })).toEqual([
-      'FLIGHT NO:',
-      'CZ 3054',
-    ]);
-  });
-
   it('exports the sheet as on screen: letterhead, header box, gray table with formulas', async () => {
     expect(recordSummaryFileName(doc)).toBe('RecordSummary_I_122050');
     await exportRecordSummaryExcel(doc, company, 'Sihanoukville Port', 'Maersk');
@@ -132,7 +117,7 @@ describe('Record Summary', () => {
     expect(ws.getCell('G7').value).toBe('GS26-212');
     expect(ws.getCell('C8').value).toBe('JR APPAREL CO., LTD.');
     expect(ws.getCell('C9').value).toBe('SIHANOUKVILLE PORT');
-    expect(ws.getCell('G10').value).toBe('MRKU8974303 (20GP)');
+    expect(ws.getCell('G10').value).toBe("MRKU8974303 (20' GP)");
     expect(ws.getCell('G11').value).toBe('2,420 KGS');
     expect(ws.getCell('C13').value).toBe('21-Aug-2026');
     expect(ws.getCell('G13').value).toBe('MAERSK');

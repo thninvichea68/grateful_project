@@ -17,13 +17,13 @@ import {
   rate,
   qty,
   khr,
-  percent,
   vatRate,
   cheaStatusEnum,
   billingDocStatusEnum,
   directionEnum,
   transportModeEnum,
   loadTypeEnum,
+  containerSizeEnum,
   creditNoteRefTypeEnum,
   creditNoteReviewEnum,
   statementKindEnum,
@@ -31,10 +31,10 @@ import {
 } from './_common';
 import { users } from './auth';
 import { clients, ports, forwarders } from './reference';
-import { customsDeclarations, shipments } from './shipments';
+import { customsDeclarations } from './shipments';
 
 /**
- * Monthly ledger / broker payment row: one SERVICE row per customs declaration (its INV, DIS and
+ * Monthly ledger / Chea payment row: one SERVICE row per customs declaration (its INV, DIS and
  * DN, in the declare date's month), plus an AGENCY row when the agency invoice / THC was paid in
  * another month: a DIS of the THC alone, billed in the month it was paid (inv_date = the
  * shipping plan's Invoice / THC Date). All computed columns (vat, commission, net_profit,
@@ -155,14 +155,6 @@ export const taxInvoices = pgTable('tax_invoices', {
   invoiceDate: date('invoice_date').notNull(),
   exchangeRate: rate('exchange_rate').notNull(),
   vatRate: vatRate(),
-  /**
-   * A tax of its own in place of VAT (e.g. ពន្ធកាត់ទុក 15%): the names it prints and its
-   * percent. Null: VAT, at the percent of the invoice date. A set percent is the vat_rate the
-   * amounts use and stays when the date moves.
-   */
-  taxNameKm: text('tax_name_km'),
-  taxNameEn: text('tax_name_en'),
-  taxPercent: percent('tax_percent'),
   customerNameEn: text('customer_name_en').notNull(),
   customerNameKm: text('customer_name_km'),
   customerAddress: text('customer_address'),
@@ -170,8 +162,7 @@ export const taxInvoices = pgTable('tax_invoices', {
   pol: text('pol'),
   pod: text('pod'),
   containerNo: text('container_no'),
-  /** A size from the list, or one typed with "+ Add New" (2X40HQ…). */
-  containerSize: text('container_size'),
+  containerSize: containerSizeEnum('container_size'),
   volumeCbm: qty('volume_cbm'),
   grossWeightKg: qty('gross_weight_kg'),
   shipper: text('shipper'),
@@ -221,8 +212,7 @@ export const disbursements = pgTable(
     pol: text('pol'),
     pod: text('pod'),
     containerNo: text('container_no'),
-    /** A size from the list, or one typed with "+ Add New" (2X40HQ…). */
-    containerSize: text('container_size'),
+    containerSize: containerSizeEnum('container_size'),
     volumeCbm: qty('volume_cbm'),
     grossWeightKg: qty('gross_weight_kg'),
     shipper: text('shipper'),
@@ -264,8 +254,7 @@ export const debitNotes = pgTable('debit_notes', {
   pol: text('pol'),
   pod: text('pod'),
   containerNo: text('container_no'),
-  /** A size from the list, or one typed with "+ Add New" (2X40HQ…). */
-  containerSize: text('container_size'),
+  containerSize: containerSizeEnum('container_size'),
   volumeCbm: qty('volume_cbm'),
   grossWeightKg: qty('gross_weight_kg'),
   shipper: text('shipper'),
@@ -289,7 +278,7 @@ export const debitNoteLines = pgTable(
   (t) => [index('debit_note_lines_doc_idx').on(t.debitNoteId)],
 );
 
-/** "Credit Note" — the broker payment voucher. */
+/** "Credit Note" — the Chea payment voucher. */
 export const creditNotes = pgTable('credit_notes', {
   ...docHeader(),
   cnNo: text('cn_no').notNull().unique(),
@@ -336,16 +325,13 @@ export const recordSummaries = pgTable('record_summaries', {
   forwarderId: uuid('forwarder_id').references(() => forwarders.id, { onDelete: 'set null' }),
   portId: uuid('port_id').references(() => ports.id, { onDelete: 'restrict' }),
   declareNo: text('declare_no'),
-  /** The shipping plan it was made for: an approval without a declare no. opens its ledger row. */
-  shipmentId: uuid('shipment_id').references(() => shipments.id, { onDelete: 'set null' }),
   summaryDate: date('summary_date').notNull(),
   quantityText: text('quantity_text'),
   /** What bl_no holds: the BL no. or (by air) the HAWB no. */
   refType: creditNoteRefTypeEnum('ref_type'),
   blNo: text('bl_no'),
   containerNo: text('container_no'),
-  /** A size from the list, or one typed with "+ Add New" (2X40HQ…). */
-  containerSize: text('container_size'),
+  containerSize: containerSizeEnum('container_size'),
   grossWeightKg: qty('gross_weight_kg'),
   /** Usually a number, sometimes a note such as "NON": kept as typed. */
   cbm: text('cbm'),

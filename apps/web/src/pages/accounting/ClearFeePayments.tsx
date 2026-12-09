@@ -56,7 +56,7 @@ export function ClearFeePayments({ month }: { month: string }) {
         <span className={c.chevron} aria-hidden="true">
           ▸
         </span>
-        <span className={c.title}>Clear fee paid to the broker</span>
+        <span className={c.title}>Clear fee paid to Chea</span>
         {data && (
           <span className={c.figures}>
             <span>

@@ -172,8 +172,8 @@ export const NAV: NavGroup[] = [
           },
           {
             to: '/accounting/credit-notes',
-            label: 'Broker Payments',
-            title: 'Broker Payments',
+            label: 'Chea Payments',
+            title: 'Chea Payments',
             icon: 'creditnote',
             permission: 'accounting:read',
           },
@@ -221,11 +221,11 @@ export const NAV: NavGroup[] = [
       {
         to: '/credit-noted',
         label: 'Credit Note',
-        title: 'Credit Note (Broker Payment)',
+        title: 'Credit Note (Chea Payment)',
         icon: 'creditnote',
         permission: 'creditnotes:read',
         badge: 'creditNoteInbox',
-        // An Operations tool: accountants check credit notes in Accounting → Broker Payments.
+        // An Operations tool: accountants check credit notes in Accounting → Chea Payments.
         hideFor: ['ACCOUNTANT'],
       },
       {
@@ -315,7 +315,7 @@ export const NAV: NavGroup[] = [
 
 /** Titles for routes that are not sidebar items. Longest prefix wins. */
 const EXTRA_TITLES: [string, string][] = [
-  ['/accounting/credit-notes', 'Broker Payments'],
+  ['/accounting/credit-notes', 'Chea Payments'],
   ['/accounting/tax-invoices', 'Tax Invoice'],
   ['/accounting/record-summaries', 'Record Summary'],
   ['/accounting/disbursements', 'Disbursement'],

@@ -235,16 +235,7 @@ function Workspace({
                 <tr key={r.recordId} data-active={preview?.recordId === r.recordId}>
                   <td>{i + 1}</td>
                   <td>
-                    <span
-                      className={b.declare}
-                      title={
-                        r.declareNo
-                          ? undefined
-                          : 'Declare no. pending: enter it on the record summary or the shipping plan'
-                      }
-                    >
-                      {r.declareNo ?? 'Pending'}
-                    </span>
+                    <span className={b.declare}>{r.declareNo}</span>
                     {r.kind === 'AGENCY' && (
                       <span
                         className={b.small}
@@ -281,7 +272,7 @@ function Workspace({
                       <PackPrintMenu
                         clientId={m.client.id}
                         month={month}
-                        record={{ id: r.recordId, label: r.declareNo ?? r.shipmentReference }}
+                        record={{ id: r.recordId, label: r.declareNo }}
                         className={b.rowDots}
                         title={`Preview, print or export ${r.declareNo}'s tax invoice, disbursement and debit note (drafts marked DRAFT)`}
                         onPreview={() => setPreview(r)}
@@ -452,7 +443,7 @@ function Workspace({
       {deleting && (
         <DeleteInvoiceDialog
           recordId={deleting.row.recordId}
-          declareNo={deleting.row.declareNo ?? deleting.row.shipmentReference}
+          declareNo={deleting.row.declareNo}
           type={deleting.doc.type}
           numbers={deleting.doc.number ? [deleting.doc.number] : []}
           onClose={() => setDeleting(null)}

@@ -5,11 +5,10 @@ import {
   invoiceBank,
   DEFAULT_VAT_PERCENT,
   fmtVatPercent,
-  taxInvoiceLabels,
   type BillingDoc,
   type BillingDocType,
 } from '@gs/shared';
-import { khmerAddressLine, type CompanyInfo } from '../../features/accounting';
+import type { CompanyInfo } from '../../features/accounting';
 import { saveBlob } from '../../lib/files';
 import { logoDataUrl } from './recordSummaryExport';
 import { taxInvoiceServiceDescription } from './taxInvoiceService';
@@ -172,8 +171,6 @@ const cbm = (v: string) =>
  * CTNR NO: …, or FLIGHT NO: … for a shipment by air: what the document's Container No. holds,
  * else the shipment's flight no.
  */
-/** The house bill's label: HAWB (house air waybill) by air, else HBL. */
-const blLabel = (d: BillingDoc) => (h(d, 'transportMode') === 'AIR' ? 'HAWB' : 'HBL');
 const ctnrLine = (d: BillingDoc) =>
   h(d, 'transportMode') === 'AIR'
     ? `FLIGHT NO: ${(h(d, 'containerNo') || h(d, 'flightNo')).toUpperCase()}`
@@ -273,17 +270,8 @@ export function put(
   if (c2 > c1 && merge) ws.mergeCells(row, c1, row, c2);
   const across = c2 > c1 && !merge && horizontal === 'center';
   const cell = ws.getCell(row, !merge && horizontal === 'right' ? c2 : c1);
-  // Khmer in a Khmer font, the rest in Arial, as the printed sheet draws mixed text.
-  let cellFont = font;
-  if (typeof value === 'string' && value !== '') {
-    const runs = byScript([{ text: value, font }]);
-    if (runs.length > 1) cell.value = { richText: runs } as never;
-    else {
-      cell.value = value;
-      cellFont = runs[0]!.font;
-    }
-  } else if (value !== null && value !== '') cell.value = value as never;
-  cell.font = cellFont;
+  if (value !== null && value !== '') cell.value = value as never;
+  cell.font = font;
   cell.alignment = {
     horizontal: across ? 'centerContinuous' : horizontal,
     vertical: extra.valign ?? 'middle',
@@ -300,48 +288,6 @@ export function put(
 }
 
 type Part = { text: string; font: Partial<Font> };
-
-/** Khmer letters, signs and the zero-width space typed between Khmer words. */
-const KHMER = /[ក-៿᧠-᧿​]/;
-
-/**
- * Split text runs by script, as the printed sheet draws mixed text: Khmer in the Khmer font
- * (Muol stays Muol), English letters and figures in Arial. Spaces and punctuation stay with the
- * text before them; size, bold and colour are kept.
- */
-export function byScript(parts: Part[]): Part[] {
-  const out: Part[] = [];
-  for (const p of parts) {
-    // A Khmer font (Siemreap, Muol, Muol Light…) stays for the Khmer; Arial takes the rest.
-    const isKmFont = /khmer/i.test(p.font.name ?? '');
-    const khmerFont = isKmFont ? p.font.name : KM;
-    let text = '';
-    let km: boolean | null = null;
-    const flush = () => {
-      if (!text) return;
-      const name = km ? khmerFont : isKmFont ? EN : p.font.name;
-      out.push({ text, font: { ...p.font, name } });
-      text = '';
-    };
-    for (const ch of p.text) {
-      // Spaces and punctuation keep the script of the text before them.
-      const strong = KHMER.test(ch) ? true : /[A-Za-z0-9]/.test(ch) ? false : null;
-      if (strong !== null) {
-        if (km !== null && strong !== km) flush();
-        km = strong;
-      }
-      text += ch;
-    }
-    flush();
-  }
-  // Merge neighbours that ended up in the same font.
-  return out.reduce<Part[]>((acc, p) => {
-    const prev = acc[acc.length - 1];
-    if (prev && JSON.stringify(prev.font) === JSON.stringify(p.font)) prev.text += p.text;
-    else acc.push({ ...p });
-    return acc;
-  }, []);
-}
 /**
  * Breaks text into lines of at most `max` characters at spaces, keeping each part's font:
  * a cell that isn't merged can't wrap across the cells its text runs into, so each line
@@ -417,31 +363,6 @@ function rightStart(lines: Part[][], widths: number[], min: number): number {
     if (room >= need) return col;
   }
   return min;
-}
-
-/**
- * The right side of a document whose first two lines are the number and the date as
- * [label, value]: where the side starts (`rc`) and the column both values start in (`vc`),
- * the first one after the longer label, so they line up as on the printed sheet.
- */
-function rightWithPairs(
-  rights: Part[][][],
-  pairs: Part[][],
-  widths: number[],
-  min: number,
-): { rc: number; vc: number } {
-  const labelPx = Math.max(...pairs.map((p) => textPx([p[0]!])));
-  const valuePx = Math.max(...pairs.map((p) => textPx([p[1]!])));
-  const span = (from: number, to: number) =>
-    widths.slice(from - 1, to - 1).reduce((a, b) => a + b, 0);
-  const valueCol = (start: number) => {
-    let col = start;
-    while (col <= widths.length && span(start, col) < labelPx) col++;
-    return col;
-  };
-  let rc = rightStart(rights.slice(2).flat(), widths, min);
-  while (rc > min && span(valueCol(rc), widths.length + 1) < valuePx) rc--;
-  return { rc, vc: valueCol(rc) };
 }
 
 /** Add a border to one side of every cell in a row's span. */
@@ -524,7 +445,7 @@ export function masthead(
     'center',
     no,
   );
-  put(ws, row + 3, all, khmerAddressLine(c.addressKm), f(KM, 8), 'center', no);
+  put(ws, row + 3, all, `អាស័យដ្ឋាន : ${c.addressKm ?? ''}`, f(KM, 8), 'center', no);
   put(ws, row + 4, all, `លេខទូរស័ព្ទ: ${c.phone ?? ''}`, f(KM, 8), 'center', no);
   [26, 18, 17, 24, 14].forEach((pt, i) => height(ws, row + i, pt));
   if (logo)
@@ -572,8 +493,6 @@ function taxOrDisbursement(
   ];
   // The invoice's own VAT percent, as printed (10 unless Settings → Tax Management changed it).
   const vat = fmtVatPercent(d.header.vatRate ?? DEFAULT_VAT_PERCENT);
-  // …and its names: VAT, or the tax it was given instead (ពន្ធកាត់ទុក 15%…).
-  const taxLbl = taxInvoiceLabels(vat, d.header);
   // The sheet's columns (px): No, Description, Quantity, Unit, Unit Price, Sub Total, VAT, Amount.
   const COLS_PX = [32, 313, 55, 48, 70, 75, 65, 75];
   px(...COLS_PX).forEach((w, i) => (ws.getColumn(i + 1 + o).width = w.width));
@@ -617,7 +536,7 @@ function taxOrDisbursement(
     ],
     `SHIPPER: ${h(d, 'shipper')}`,
     `CONSIGNEE: ${h(d, 'consignee')}`,
-    `${blLabel(d)}: ${h(d, 'hbl')}`,
+    `HBL: ${h(d, 'hbl')}`,
     `QUANTITY: ${pkgs(d)}`,
   ];
   const right: (Part[] | string)[] = [
@@ -627,7 +546,7 @@ function taxOrDisbursement(
     ],
     [
       {
-        text: tax ? 'កាលបរិច្ឆេទ / Invoice Date: ' : 'កាលបរិច្ឆេទ / DIS-Date: ',
+        text: tax ? 'កាលបរិច្ឆេទវិក្កយបត្រ / Invoice Date: ' : 'កាលបរិច្ឆេទវិក្កយបត្រ / DIS-Date: ',
         font: kmLbl,
       },
       { text: longDate(d.date), font: val },
@@ -638,7 +557,7 @@ function taxOrDisbursement(
     ctnrLine(d),
     `POL: ${h(d, 'pol').toUpperCase()}`,
     `POD: ${h(d, 'pod').toUpperCase()}`,
-    `EXCHANGE RATE: 1 USD = ${Math.round(num(h(d, 'exchangeRate'))).toLocaleString('en-US')} KHR`,
+    `Exchange Rate: 1USD = ${Math.round(num(h(d, 'exchangeRate'))).toLocaleString('en-US')} KHR`,
   ];
   const parts = (v: Part[] | string | undefined): Part[] =>
     typeof v === 'string' ? [{ text: v, font: ship }] : (v ?? []);
@@ -649,18 +568,13 @@ function taxOrDisbursement(
     lineUp(parts(left[i]), i === 0 ? Infinity : 68),
   );
   const rights = Array.from({ length: n }, (_, i) => lineUp(parts(right[i]), 58));
-  // The number and the date: labels in one column, both values from the same column.
-  const pairs = [right[0], right[1]] as Part[][];
-  const { rc, vc } = rightWithPairs(rights, pairs, COLS_PX, 4);
+  const rc = rightStart(rights.flat(), COLS_PX, 4);
   for (let i = 0; i < n; i++) {
     const lv = lefts[i]!;
     const rv = rights[i]!;
     for (let k = 0; k < Math.max(lv.length, rv.length); k++, r++) {
       putLine(ws, r, o + 1, lv[k], 'left');
-      if (i < 2 && k === 0) {
-        putLine(ws, r, o + rc, [pairs[i]![0]!], 'left');
-        putLine(ws, r, o + vc, [pairs[i]![1]!], 'left');
-      } else if (i >= 2) putLine(ws, r, o + rc, rv[k], 'left');
+      putLine(ws, r, o + rc, rv[k], 'left');
       ht(r, i === 3 ? 18 : 15);
     }
   }
@@ -675,16 +589,16 @@ function taxOrDisbursement(
     ['ឯកតា', 'Unit', 'center'],
     ['ថ្លៃឯកតា', 'Unit Price', 'right'],
     ['សរុប', 'Sub Total', 'right'],
-    tax ? [taxLbl.columnKm, taxLbl.columnEn, 'right'] : ['អាករ (0%)', 'VAT (0%)', 'right'],
+    tax ? [`អាករ ${vat}%`, `VAT (${vat}%)`, 'right'] : ['អាករ (0%)', 'VAT (0%)', 'right'],
     ['ថ្លៃទំនិញ', 'Amount', 'right'],
   ];
   heads.forEach(([k, e, align], i) => {
     const cell = P(r, [i + 1, i + 1], null, f(EN, 8, { bold: true }), align, { wrap: true });
     cell.value = {
-      richText: byScript([
+      richText: [
         { text: `${k}\n`, font: f(KM, 8, { bold: true }) },
         { text: e, font: f(EN, 8, { bold: true }) },
-      ]),
+      ],
     };
   });
   RL(r, ALL, 'top', MEDIUM);
@@ -747,7 +661,7 @@ function taxOrDisbursement(
     const rate = num(h(d, 'exchangeRate'));
     const rows: [string, Value, number][] = [
       ['សរុប SUB TOTAL', sum(F, num(d.totals.subtotal)), num(d.totals.subtotalKhr)],
-      [taxLbl.total, sum(G, num(d.totals.vat)), num(d.totals.vatKhr)],
+      [`អាករលើតម្លៃបន្ថែម (VAT ${vat}%)`, sum(G, num(d.totals.vat)), num(d.totals.vatKhr)],
       [
         'សរុបរួម GRAND TOTAL',
         { formula: `${H}${top}+${H}${top + 1}`, result: num(d.totals.total) },
@@ -846,29 +760,29 @@ function debitNote(ws: Worksheet, d: BillingDoc): string {
   const val = f(EN, 10);
   const left: ({ text: string; font: Partial<Font> }[] | string)[] = [
     [
-      { text: 'CUSTOMER: ', font: f(EN, 10, { bold: true }) },
+      { text: 'Customer: ', font: f(EN, 10, { bold: true }) },
       { text: h(d, 'billTo'), font: f(EN, 10, { bold: true }) },
     ],
     [
-      { text: 'ADDRESS: ', font: val },
+      { text: 'Address: ', font: val },
       { text: h(d, 'address'), font: val },
     ],
     ...(shipment
       ? [
           `SHIPPER: ${h(d, 'shipper')}`,
           `CONSIGNEE: ${h(d, 'consignee')}`,
-          `${blLabel(d)}: ${h(d, 'hbl')}`,
+          `HBL: ${h(d, 'hbl')}`,
           `QUANTITY: ${pkgs(d)}`,
         ]
       : [`CHARGE: ${h(d, 'reference')}`]),
   ];
   const right: ({ text: string; font: Partial<Font> }[] | string)[] = [
     [
-      { text: 'DN NO: ', font: val },
+      { text: 'DN No: ', font: val },
       { text: d.number ?? '', font: val },
     ],
     [
-      { text: 'DN DATE: ', font: val },
+      { text: 'DN Date: ', font: val },
       { text: longDate(d.date), font: val },
     ],
     ...(shipment
@@ -889,18 +803,13 @@ function debitNote(ws: Worksheet, d: BillingDoc): string {
   const n = Math.max(left.length, right.length);
   const lefts = Array.from({ length: n }, (_, i) => lineUp(parts(left[i]), 64));
   const rights = Array.from({ length: n }, (_, i) => lineUp(parts(right[i]), 40));
-  // DN NO and DN DATE: labels in one column, both values from the same column.
-  const pairs = [right[0], right[1]] as Part[][];
-  const { rc, vc } = rightWithPairs(rights, pairs, COLS_PX, 3);
+  const rc = rightStart(rights.flat(), COLS_PX, 3);
   for (let i = 0; i < n; i++) {
     const lv = lefts[i]!;
     const rv = rights[i]!;
     for (let k = 0; k < Math.max(lv.length, rv.length); k++, r++) {
       putLine(ws, r, 1, lv[k], 'left');
-      if (i < 2 && k === 0) {
-        putLine(ws, r, rc, [pairs[i]![0]!], 'left');
-        putLine(ws, r, vc, [pairs[i]![1]!], 'left');
-      } else if (i >= 2) putLine(ws, r, rc, rv[k], 'left');
+      putLine(ws, r, rc, rv[k], 'left');
       height(ws, r, 15);
     }
   }

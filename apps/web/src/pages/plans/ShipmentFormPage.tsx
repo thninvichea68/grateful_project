@@ -1437,7 +1437,7 @@ function ContainersCard() {
                         <option value="">Size</option>
                         {CONTAINER_SIZES.map((s) => (
                           <option key={s} value={s}>
-                            {s}
+                            {s.replace(/^(\d\d)/, "$1'")}
                           </option>
                         ))}
                       </select>
@@ -1762,7 +1762,6 @@ function buildSteps(
         'doDate',
         'permitDate',
         'authorizeDate',
-        'flightNo',
         'eta',
         'ata',
         'arriveFty',
@@ -1776,10 +1775,6 @@ function buildSteps(
       render: () => (
         <div className={`${f.columns} ${f.open}`}>
           <Card title="Schedule" icon="calendar" cols={2}>
-            {/* By air, the flight it arrives on (printed as FLIGHT NO on the bills). */}
-            {air && (
-              <Field name="flightNo" label="Flight No." placeholder="e.g. CZ 3054" span="full" />
-            )}
             <Field name="eta" label="ETA Port" type="date" />
             <Field name="ata" label="ATA (Actual Arrival)" type="date" />
             <Field name="arriveFty" label="ETA Factory" type="date" />

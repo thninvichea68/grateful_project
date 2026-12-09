@@ -15,7 +15,7 @@ import { ReviewTabs } from './ReviewTabs';
 
 /**
  * Accounting → Expense to Clients: Operations' submitted Record Summaries, for accounting to
- * check, as Broker Payments does for the broker's credit notes. Checking one fills the
+ * check, as Chea Payments does for the broker's credit notes. Checking one fills the
  * shipment's Monthly Ledger row (INV, THC, REIM, DN); summaries are made in the sidebar's
  * Record Summary, not here. The five stat cards double as the status filter. Opening an
  * Unchecked summary marks it Reviewed; Approve and Revise are inside the summary.
@@ -185,7 +185,7 @@ export function ExpenseToClients() {
                   <td>{MODE[r.transportMode] ?? '-'}</td>
                   <td className={`${s.num} ${s.fee}`}>{fmtMoney(r.total)}</td>
                   <td>
-                    {/* Approve and Revise are inside the record summary, as in Broker Payments. */}
+                    {/* Approve and Revise are inside the record summary, as in Chea Payments. */}
                     {r.status === 'DRAFT' ? (
                       // Sent back; it returns as Unchecked when Operations submit it again.
                       <span

@@ -23,14 +23,12 @@ import {
   ledgerInputSchema,
   ledgerListQuerySchema,
   ledgerUpdateSchema,
-  hasPermission,
-  taxInvoiceLabels,
   vatLabel,
   type BillingDocType,
 } from '@gs/shared';
 import { requireAuth, requirePermission } from '../../middleware/auth';
 import { parse } from '../../lib/validate';
-import { badRequest, forbidden, notFound } from '../../lib/errors';
+import { badRequest, notFound } from '../../lib/errors';
 import { attachmentName } from '../../lib/http';
 import { queryRows } from '../../lib/listing';
 import { shipmentCbm, shipmentGw } from '../../lib/shipmentCbm';
@@ -200,7 +198,7 @@ accountingRouter.get('/ledger/export.xlsx', async (req, res) => {
     ['DN Total', 11, (r) => Number(r.dnTotal)],
     ['Net Profit', 12, (r) => Number(r.netProfit)],
     [
-      'Broker Payment',
+      'Chea',
       14,
       (r) =>
         r.cheaStatus === 'NA'
@@ -290,7 +288,7 @@ accountingRouter.delete('/ledger/:id', requirePermission('accounting:write'), as
   res.status(204).end();
 });
 
-/* ---------- Clear fee payments to the broker (a month paid in one or more parts) ---------- */
+/* ---------- Clear fee payments to Chea (a month paid in one or more parts) ---------- */
 accountingRouter.get('/clear-fee-payments', async (req, res) => {
   const { month } = parse(clearFeePaymentsQuerySchema, req.query);
   res.json(await clearFee.clearFeeMonth(month, scopeClients(req)));
@@ -502,33 +500,6 @@ accountingRouter.patch(
     // One whose record summary was approved first gets its drafts now it has its numbers.
     for (const n of numbered) await billing.autoDraftsFor(n.recordId, req);
     res.json({ numbered });
-  },
-);
-
-/**
- * The declare no. of a submitted record summary that went in without one: Operations or
- * accounting enter it later, and an approved summary then reaches the Monthly Ledger.
- */
-accountingRouter.patch(
-  '/docs/record-summaries/:id/declare-no',
-  (req, res, next) =>
-    hasPermission(req.auth!.permissions, 'recordsummaries:write') ||
-    hasPermission(req.auth!.permissions, 'accounting:write')
-      ? next()
-      : next(forbidden('Missing permission: recordsummaries:write')),
-  async (req, res) => {
-    const { id } = parse(idParam, req.params);
-    const { declareNo } = parse(
-      z.object({ declareNo: z.string().trim().min(1).max(40) }),
-      req.body,
-    );
-    const numbered = await docs.setRecordSummaryDeclareNo(id, declareNo, req);
-    const doc = await docs.getDoc('record-summaries', id);
-    const recordId = doc.header.reviewStatus === 'CHECKED' ? doc.accountingRecordId : null;
-    const drafts = recordId ? await billing.autoDraftsFor(recordId, req) : [];
-    for (const n of numbered)
-      if (n.recordId !== recordId) await billing.autoDraftsFor(n.recordId, req);
-    res.json({ numbered, drafts: drafts.length });
   },
 );
 
@@ -832,7 +803,7 @@ accountingRouter.get('/docs/:type/:id/export.xlsx', async (req, res) => {
       ws.addRow([k.replace(/([A-Z])/g, ' $1').replace(/^./, (c) => c.toUpperCase()), v]);
   ws.addRow([]);
   const tax = type === 'tax-invoices';
-  const vat = taxInvoiceLabels(d.header.vatRate ?? undefined, d.header).short;
+  const vat = vatLabel(d.header.vatRate ?? undefined);
   const head = ws.addRow([
     'No',
     'Description',

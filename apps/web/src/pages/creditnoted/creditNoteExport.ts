@@ -1,5 +1,5 @@
 import type { Workbook } from 'exceljs';
-import { containerUnit, isVatChargedLine, vatFactor, type BillingDoc } from '@gs/shared';
+import { isVatChargedLine, vatFactor, type BillingDoc } from '@gs/shared';
 import { saveBlob } from '../../lib/files';
 import { creditNoteHeader, pricedLines } from '../print/PrintDocPage';
 import { addPrintFonts } from '../print/printFonts';
@@ -245,7 +245,7 @@ function addCreditNoteSheet(
     ws.getCell(row, 1).value = i + 1;
     ws.getCell(row, 2).value = l.description;
     ws.getCell(row, 3).value = Number(l.qty) || 0;
-    ws.getCell(row, 4).value = containerUnit(l.unit ?? '');
+    ws.getCell(row, 4).value = l.unit;
     ws.getCell(row, 5).value = Number(l.unitPrice) || 0;
     ws.getCell(row, 6).value = {
       // The processing fee: the document's VAT on top (10% → ×1.1), as in the system.

@@ -19,7 +19,7 @@ import { clientCondition } from '../../lib/clientScope';
 import { LEDGER_DATE } from './ledgerDate';
 
 /**
- * The broker payment status follows the payments: a month's ledger entries are all Paid once
+ * The Chea payment status follows the payments: a month's ledger entries are all Paid once
  * its payments, plus anything overpaid in earlier months, cover its clear fee total (all
  * clients). Months before this one keep the status imported from the monthly workbooks,
  * which predate payment tracking.
@@ -54,8 +54,8 @@ const CHEA_MONTHS = sql`
 export const CHEA_JOIN = sql`LEFT JOIN (${CHEA_MONTHS}) cm ON cm.month = date_trunc('month', ${LEDGER_DATE})::date`;
 
 /**
- * A ledger row's broker payment status; needs CHEA_JOIN. A shipment whose credit note is made
- * but not checked yet in Broker Payments is AWAITING (its clear fee isn't in the ledger yet).
+ * A ledger row's Chea payment status; needs CHEA_JOIN. A shipment whose credit note is made
+ * but not checked yet in Chea Payments is AWAITING (its clear fee isn't in the ledger yet).
  * Otherwise a row with no clear fee owes Chea
  * nothing: NA (not counted, not in the Unpaid filter). A month whose payments plus carried
  * credit cover its clear fee is Paid; before CHEA_TRACKED_FROM an uncovered month keeps its

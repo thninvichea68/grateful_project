@@ -509,7 +509,7 @@ export const router = createBrowserRouter([
         ],
       },
       // Credit Note and Record Summary are Operations tools: accountants use the Accounting
-      // tabs Broker Payments and Expense to Clients for the same records.
+      // tabs Chea Payments and Expense to Clients for the same records.
       {
         path: 'credit-noted',
         element: (

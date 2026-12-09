@@ -170,12 +170,12 @@ interface LedgerNumbers {
   dnNo: string | null;
 }
 const LEDGER_NUMBERS = sql`
-  SELECT a.id, coalesce(d.declare_no, s.reference) AS "declareNo", to_char(d.declare_date, 'YYYY-MM-DD') AS "declareDate",
+  SELECT a.id, d.declare_no AS "declareNo", to_char(d.declare_date, 'YYYY-MM-DD') AS "declareDate",
          to_char(a.inv_date, 'YYYY-MM-DD') AS "invDate", to_char(${LEDGER_DATE}, 'YYYY-MM-DD') AS "ledgerDate",
          a.kind, c.code,
          a.inv_no AS "invNo", a.dis_no AS "disNo", a.dn_no AS "dnNo"
   FROM accounting_records a JOIN customs_declarations d ON d.id = a.declaration_id
-  JOIN shipments s ON s.id = d.shipment_id JOIN clients c ON c.id = a.client_id`;
+  JOIN clients c ON c.id = a.client_id`;
 const FIELD = { INV: 'invNo', DIS: 'disNo', DN: 'dnNo' } as const;
 
 export type AssignedNumbers = NumberedShipment;
@@ -197,15 +197,13 @@ async function notInvoiced(tx: Tx, recordId: string): Promise<boolean> {
 }
 
 /**
- * No debit note / no DIS: the shipment's checked record summary has no charges of that kind
- * (a THC billed on its DIS only has no DN; a shipment whose THC is billed in another month may
- * have no DIS left), so the ledger's total is 0. Such a shipment takes no number of that kind.
+ * No debit note: the shipment's checked record summary has no debit note charges (e.g. a THC
+ * billed on its DIS only), so the ledger's DN total is 0. Such a shipment takes no DN number.
  */
-async function noCharges(tx: Tx, recordId: string, kind: 'DIS' | 'DN'): Promise<boolean> {
-  const total = sql.raw(kind === 'DIS' ? 'a.dis_total' : 'a.dn_total');
+async function noDebitNote(tx: Tx, recordId: string): Promise<boolean> {
   const [r] = await queryRows<{ yes: boolean }>(
     tx,
-    sql`SELECT ${total} = 0 AND EXISTS (
+    sql`SELECT a.dn_total = 0 AND EXISTS (
           SELECT 1 FROM record_summaries s WHERE s.accounting_record_id = a.id
             AND s.status = 'ISSUED' AND s.review_status IN ('CHECKED', 'REVISION_REQUESTED')) AS yes
         FROM accounting_records a WHERE a.id = ${recordId}`,
@@ -227,7 +225,7 @@ export async function assignNumbers(
   for (const kind of kinds) {
     if (r[FIELD[kind]]) continue;
     if (kind === 'INV' && (await notInvoiced(tx, recordId))) continue;
-    if (kind !== 'INV' && (await noCharges(tx, recordId, kind))) continue;
+    if (kind === 'DN' && (await noDebitNote(tx, recordId))) continue;
     const got = await takeNumber(tx, kind, periodDate(kind, r), r.code, r.declareNo);
     await tx.execute(sql`
       UPDATE accounting_records SET ${sql.raw(LEDGER_NUMBER_COL[kind])} = ${got.number}, updated_by_id = ${req.auth?.userId ?? null}
@@ -316,8 +314,8 @@ const HELD_NUMBERS = sql`
  * Keeps every run in ledger-date order (LEDGER_DATE). A shipment approved late with an earlier date takes its
  * slot and the later ones move down: each run's numbers (INV per year, DIS per year, DN per
  * client and month; the period by ledger date) are handed out again in order of the document
- * (INV / DIS) date, then the declare date (same-day documents follow their declare dates),
- * then the number held now (same declare date: the order they were numbered in). A
+ * (INV / DIS) date, then the number held now (same-day
+ * shipments keep the order they were numbered in, as in the accountant's monthly sheets). A
  * tax invoice or DIS made without a shipment (a monthly fee) counts by its own date, so one
  * dated 31 Oct but made on 2 Nov still falls before November's. A run never skips a number
  * (from GAPLESS_FROM on): it is numbered again one after another, stepping only over numbers
@@ -334,14 +332,8 @@ export async function resequence(tx: Tx, req: Request): Promise<Renumbered[]> {
   const held = await queryRows<HeldNumber>(tx, HELD_NUMBERS);
   const changes: Renumbered[] = [];
   // `date` (the ledger date) puts an entry in its period; `order` (the document's own date)
-  // puts it in order there, so an issued number never moves behind a later-dated one; `tie`
-  // (the declare date) orders documents of the same date.
-  type Entry = Omit<Renumbered, 'to' | 'kind'> & {
-    date: string;
-    order: string;
-    tie: string;
-    seq: number;
-  };
+  // puts it in order there, so an issued number never moves behind a later-dated one.
+  type Entry = Omit<Renumbered, 'to' | 'kind'> & { date: string; order: string; seq: number };
   for (const kind of NUMBER_KINDS) {
     const runs = new Map<string, { p: Period; entries: Entry[] }>();
     const add = (p: Period, number: string, e: Omit<Entry, 'seq' | 'from'>) => {
@@ -359,7 +351,6 @@ export async function resequence(tx: Tx, req: Request): Promise<Renumbered[]> {
           declareNo: r.declareNo,
           date: r.ledgerDate,
           order: r.invDate,
-          tie: r.declareDate,
         });
     }
     for (const d of loose)
@@ -370,7 +361,6 @@ export async function resequence(tx: Tx, req: Request): Promise<Renumbered[]> {
           declareNo: d.number,
           date: d.date,
           order: d.date,
-          tie: d.date,
         });
     for (const { p, entries: all } of runs.values()) {
       // Numbers of the run held by something that isn't one of its entries stay put, and so
@@ -393,12 +383,9 @@ export async function resequence(tx: Tx, req: Request): Promise<Renumbered[]> {
       for (let n = base + 1; slots.length < entries.length; n++) if (!kept.has(n)) slots.push(n);
       entries.sort(
         (a, b) =>
-          a.order.localeCompare(b.order) ||
-          a.tie.localeCompare(b.tie) ||
-          a.seq - b.seq ||
-          a.declareNo.localeCompare(b.declareNo),
+          a.order.localeCompare(b.order) || a.seq - b.seq || a.declareNo.localeCompare(b.declareNo),
       );
-      entries.forEach(({ date: _d, order: _o, tie: _t, seq, ...e }, i) => {
+      entries.forEach(({ date: _d, order: _o, seq, ...e }, i) => {
         if (slots[i] !== seq) changes.push({ ...e, kind, to: p.format(slots[i]!) });
       });
     }
@@ -599,55 +586,42 @@ export async function syncInvoiceNumber(tx: Tx, recordId: string, req: Request):
 }
 
 /**
- * Brings a shipment's DN (or DIS) number in line with its checked record summary: one without
- * debit note (DIS) charges has no such document, so its number is taken away and the later
- * ones move up (resequence). A number on a live document is left alone. A summary that has
- * charges again gets a number back.
+ * Brings a shipment's DN number in line with its checked record summary: one without debit
+ * note charges has no debit note, so its DN number is taken away and the client's later ones
+ * that month move up (resequence). A number on a live debit note is left alone. A summary that
+ * has charges again gets a number back.
  */
-async function syncChargeNumber(
-  tx: Tx,
-  recordId: string,
-  req: Request,
-  kind: 'DIS' | 'DN',
-): Promise<void> {
+export async function syncDebitNoteNumber(tx: Tx, recordId: string, req: Request): Promise<void> {
   await lockNumbering(tx);
   const [r] = await queryRows<LedgerNumbers>(tx, sql`${LEDGER_NUMBERS} WHERE a.id = ${recordId}`);
   if (!r) return;
-  const number = r[FIELD[kind]];
-  if (!(await noCharges(tx, recordId, kind))) {
-    if (!number && NUMBER_KINDS.some((k) => k !== kind && r[FIELD[k]])) {
-      await assignNumbers(tx, recordId, req, [kind]);
+  if (!(await noDebitNote(tx, recordId))) {
+    if (!r.dnNo && (r.invNo || r.disNo)) {
+      await assignNumbers(tx, recordId, req, ['DN']);
       await resequence(tx, req);
     }
     return;
   }
   // Before GAPLESS_FROM the workbook's numbers stay as they are.
-  if (!number || r.ledgerDate < GAPLESS_FROM) return;
-  const d = DOC_NUMBER_COL[kind];
+  if (!r.dnNo || r.ledgerDate < GAPLESS_FROM) return;
   const [live] = await queryRows<{ id: string }>(
     tx,
-    sql`SELECT id FROM ${sql.raw(d.table)} WHERE accounting_record_id = ${recordId}
-          AND ${sql.raw(d.col)} = ${number} AND status <> 'VOID' LIMIT 1`,
+    sql`SELECT id FROM debit_notes WHERE accounting_record_id = ${recordId}
+          AND dn_no = ${r.dnNo} AND status <> 'VOID' LIMIT 1`,
   );
   if (live) return;
-  const label = kind === 'DIS' ? 'disbursement' : 'debit note';
   await renumber(
     tx,
-    [{ recordId, declareNo: r.declareNo, kind, from: number, to: null }],
+    [{ recordId, declareNo: r.declareNo, kind: 'DN', from: r.dnNo, to: null }],
     req,
     (declareNo) =>
-      `No ${label} for ${declareNo} (no ${label} charges on its record summary): ${kind} number taken away`,
+      `No debit note for ${declareNo} (no debit note charges on its record summary): DN number taken away`,
   );
   await resequence(tx, req);
 }
 
-export const syncDebitNoteNumber = (tx: Tx, recordId: string, req: Request) =>
-  syncChargeNumber(tx, recordId, req, 'DN');
-export const syncDisbursementNumber = (tx: Tx, recordId: string, req: Request) =>
-  syncChargeNumber(tx, recordId, req, 'DIS');
-
 /**
- * Numbers every shipment that is approved (its record summary or its broker payment is Checked)
+ * Numbers every shipment that is approved (its record summary or its Chea payment is Checked)
  * but not invoiced yet, in clearance-date order, so released numbers go to the earliest one
  * waiting. Then every run is put back in ledger-date order, closing any gap a released number
  * left even when no shipment was waiting.

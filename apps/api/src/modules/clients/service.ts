@@ -162,34 +162,6 @@ export async function createClient(input: ClientInputParsed, req: Request): Prom
   });
 }
 
-/**
- * The tax invoices, DIS and debit notes print the client's name, Khmer name, address and
- * VATTIN: every one that is not cancelled, drafts and issued alike, takes the client's current
- * details (no old details are kept on old documents).
- */
-export async function syncClientDocs(tx: Tx, clientId: string): Promise<void> {
-  const [c] = await tx
-    .select({
-      name: clients.name,
-      legalName: clients.legalName,
-      legalNameKm: clients.legalNameKm,
-      address: clients.address,
-      vattin: clients.vattin,
-    })
-    .from(clients)
-    .where(eq(clients.id, clientId));
-  if (!c) return;
-  const nameEn = (c.legalName ?? c.name).toUpperCase();
-  for (const table of [sql`tax_invoices`, sql`disbursements`])
-    await tx.execute(sql`
-      UPDATE ${table} SET customer_name_en = ${nameEn}, customer_name_km = ${c.legalNameKm},
-        customer_address = ${c.address}, customer_vattin = ${c.vattin}
-      WHERE client_id = ${clientId} AND status <> 'VOID'`);
-  await tx.execute(sql`
-    UPDATE debit_notes SET bill_to = ${nameEn}, address = ${c.address}
-    WHERE client_id = ${clientId} AND status <> 'VOID'`);
-}
-
 export async function updateClient(
   id: string,
   input: Partial<ClientInputParsed>,
@@ -206,14 +178,13 @@ export async function updateClient(
     if (patch.commissionUsd === null) delete patch.commissionUsd;
     const [after] = await tx.update(clients).set(patch).where(eq(clients.id, id)).returning();
     if (after!.legalName !== before.legalName) await ensureOwnConsignee(tx, id, after!.legalName);
-    if (
-      after!.name !== before.name ||
-      after!.legalName !== before.legalName ||
-      after!.legalNameKm !== before.legalNameKm ||
-      after!.address !== before.address ||
-      after!.vattin !== before.vattin
-    )
-      await syncClientDocs(tx, id);
+    // The tax invoices and DIS print the client's VATTIN: a new one reaches every one that is
+    // not cancelled, drafts and issued alike.
+    if (after!.vattin !== before.vattin)
+      for (const table of [sql`tax_invoices`, sql`disbursements`])
+        await tx.execute(
+          sql`UPDATE ${table} SET customer_vattin = ${after!.vattin} WHERE client_id = ${id} AND status <> 'VOID'`,
+        );
     await audit(tx, { action: 'UPDATE', entity: 'client', entityId: id, before, after }, req);
   });
 }

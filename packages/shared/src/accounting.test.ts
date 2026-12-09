@@ -14,7 +14,6 @@ import {
   followShipmentUnit,
   shipmentChargeUnit,
   vatPercentOn,
-  taxInvoiceLabels,
   vatLabel,
   vatMark,
   recordSummaryItems,
@@ -22,7 +21,7 @@ import {
 import { computeCutStockBalance, wouldOverImport } from './cutstock';
 import { toMoneyString, sumMoney, round2 } from './money';
 
-describe('computeLedger (broker payment / monthly ledger row)', () => {
+describe('computeLedger (Chea payment / monthly ledger row)', () => {
   it('matches declaration I 122050 (JR Apparel, commission 0)', () => {
     const r = computeLedger({
       clearFee: 982.45,
@@ -297,23 +296,6 @@ describe('VAT percent from Settings → Invoice Management', () => {
   it('labels and marks follow the percent', () => {
     expect(vatLabel()).toBe('VAT 10%');
     expect(vatLabel('12.50')).toBe('VAT 12.5%');
-    expect(taxInvoiceLabels(10)).toEqual({
-      columnKm: 'អាករ 10%',
-      columnEn: 'VAT (10%)',
-      total: 'អាករលើតម្លៃបន្ថែម (VAT 10%)',
-      short: 'VAT 10%',
-    });
-    expect(taxInvoiceLabels('15.00', { taxNameKm: 'ពន្ធកាត់ទុក' })).toEqual({
-      columnKm: 'ពន្ធកាត់ទុក (15%)',
-      columnEn: '',
-      total: 'ពន្ធកាត់ទុក (15%)',
-      short: 'ពន្ធកាត់ទុក 15%',
-    });
-    expect(taxInvoiceLabels(15, { taxNameKm: 'ពន្ធកាត់ទុក', taxNameEn: 'WHT' })).toMatchObject({
-      columnEn: 'WHT (15%)',
-      total: 'ពន្ធកាត់ទុក (WHT 15%)',
-      short: 'WHT 15%',
-    });
     expect(vatMark({ description: 'EXPORT PROCESSING FEE', mark: 'VAT 10%' }, 12)).toBe('VAT 12%');
     expect(vatMark({ description: 'EXPORT PROCESSING FEE', mark: 'Paid' }, 12)).toBe('Paid');
     expect(vatMark({ description: 'THC FEE', mark: 'VAT 10%' }, 12)).toBe('VAT 10%');
@@ -328,39 +310,36 @@ describe('charge line units (credit note / record summary)', () => {
       loadType: 'FCL',
       containerSize: '40HQ',
     });
-    expect(fcl).toBe('40HQ');
+    expect(fcl).toBe("40'HQ");
     expect(
       shipmentChargeUnit({ transportMode: 'SEA', loadType: 'LCL', containerSize: '40HQ' }),
     ).toBe('SHIP');
     expect(
       shipmentChargeUnit({ transportMode: 'AIR', loadType: 'NONE', containerSize: null }),
     ).toBe('SHIP');
-    expect(chargeLineUnit('TRUCKING FEE', fcl)).toBe('40HQ');
+    expect(chargeLineUnit('TRUCKING FEE', fcl)).toBe("40'HQ");
     for (const d of ['PERMIT FEE', 'service taxation', 'MISSING INSURANCE', 'DOCUMENT FEE'])
       expect(chargeLineUnit(d, fcl)).toBe('SET');
     for (const d of ['APPLY CO FOR INV:', 'APPLY CO FOR INV: JRA26051', 'eqmc for inv: JRA26051'])
       expect(chargeLineUnit(d, fcl)).toBe('INV');
   });
   it('re-units only lines whose unit follows the shipment', () => {
-    expect(followShipmentUnit({ description: 'THC FEE', unit: '20GP' }, '40HQ')).toBe('40HQ');
+    expect(followShipmentUnit({ description: 'THC FEE', unit: '20GP' }, "40'HQ")).toBe("40'HQ");
     expect(followShipmentUnit({ description: 'THC FEE', unit: 'SET' }, 'SHIP')).toBe('SHIP');
-    expect(followShipmentUnit({ description: 'PERMIT FEE', unit: '40HQ' }, '40HQ')).toBe('SET');
-    expect(followShipmentUnit({ description: 'STORAGE', unit: 'DAY' }, '40HQ')).toBe('DAY');
-    expect(followShipmentUnit({ description: 'TRUCK', unit: 'TRUCK 5T' }, '40HQ')).toBe('TRUCK 5T');
+    expect(followShipmentUnit({ description: 'PERMIT FEE', unit: "40'HQ" }, "40'HQ")).toBe('SET');
+    expect(followShipmentUnit({ description: 'STORAGE', unit: 'DAY' }, "40'HQ")).toBe('DAY');
+    expect(followShipmentUnit({ description: 'TRUCK', unit: 'TRUCK 5T' }, "40'HQ")).toBe(
+      'TRUCK 5T',
+    );
   });
-  it("shows a bill's container units in full, without an apostrophe", () => {
-    expect(billingUnit('TRUCKING FEE', '40HQ')).toBe('40HQ');
-    expect(billingUnit('TRUCKING FEE', '40H')).toBe('40HQ');
-    expect(billingUnit('LOLO EMPTY DROP DOWN', '20GP')).toBe('20GP');
-    expect(billingUnit('IMPORT PROCESSING FEE', '20G')).toBe('20GP');
-    expect(billingUnit('IMPORT PROCESSING FEE', '20H')).toBe('20GP');
-    expect(billingUnit('THC', "45'HQ")).toBe('45HQ');
-    expect(billingUnit('TRUCKING FEE', '40H,20G')).toBe('40HQ, 20GP');
-    expect(billingUnit('INCREASE TRUCKING FEE(65%)', '40HQ')).toBe('TRUCK');
+  it("shows a debit note's units as on GS's sheet", () => {
+    expect(billingUnit('TRUCKING FEE', "40'HQ")).toBe('40H');
+    expect(billingUnit('LOLO EMPTY DROP DOWN', '20GP')).toBe('20H');
+    expect(billingUnit('INCREASE TRUCKING FEE(65%)', "40'HQ")).toBe('TRUCK');
     expect(billingUnit('SERVICE TAXATION', 'SET')).toBe('SHIP');
     expect(billingUnit('PERMIT FEE', 'SET')).toBe('SET');
     expect(billingUnit('STORAGE', 'DAY')).toBe('DAY');
-    expect(billingUnit('EXPORT PROCESSING FEE', '40G')).toBe('40GP');
-    expect(billingUnit('INCREASE TRUCKING FEE', '40g')).toBe('40GP');
+    expect(billingUnit('EXPORT PROCESSING FEE', '40G')).toBe('40G');
+    expect(billingUnit('INCREASE TRUCKING FEE', '40g')).toBe('40G');
   });
 });

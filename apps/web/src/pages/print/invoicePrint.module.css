@@ -175,13 +175,6 @@
   font-weight: 700;
   margin: 1px 0 3px;
 }
-/* Invoice / DIS number and date: labels in one column, values lined up after them. */
-.noDate {
-  display: grid;
-  grid-template-columns: auto auto;
-  column-gap: 0.3em;
-  justify-content: start;
-}
 .metaLbl {
   font-weight: 500;
   font-size: calc(10pt * var(--fit, 1));

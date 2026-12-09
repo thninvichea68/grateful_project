@@ -6,9 +6,7 @@ import { db } from '../../db/client';
 import { settings } from '../../db/schema';
 import { requireAuth } from '../../middleware/auth';
 import { clientCondition, scopeClients } from '../../lib/clientScope';
-import { z } from 'zod';
-import { listVatRates, rateOn } from '../accounting/ledger';
-import { parse } from '../../lib/validate';
+import { listVatRates } from '../accounting/ledger';
 
 export const metaRouter = Router();
 
@@ -62,18 +60,6 @@ metaRouter.get('/nav-counts', requireAuth, async (req, res) => {
  */
 metaRouter.get('/vat-rates', requireAuth, async (_req, res) => {
   res.json(await listVatRates());
-});
-
-/**
- * The USD→KHR rate in force on a date (Settings → Exchange rates, else the base rate), for
- * every signed-in user: a document's rate follows its date.
- */
-metaRouter.get('/exchange-rate', requireAuth, async (req, res) => {
-  const { date } = parse(
-    z.object({ date: z.string().regex(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/) }),
-    req.query,
-  );
-  res.json({ date, usdToKhr: await rateOn(db, date) });
 });
 
 /** Company details printed on invoices and vouchers (edited in Settings). */

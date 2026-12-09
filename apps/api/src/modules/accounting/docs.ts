@@ -38,7 +38,6 @@ import {
   clients,
   creditNoteLines,
   creditNotes,
-  customsDeclarations,
   debitNoteLines,
   debitNotes,
   disbursementLines,
@@ -65,19 +64,13 @@ import {
   releaseNumber,
   resequence,
   syncDebitNoteNumber,
-  syncDisbursementNumber,
   syncInvoiceNumber,
   takeNumber,
   type AssignedNumbers,
   type NumberKind,
 } from './numbers';
 import { LEDGER_DATE, serviceLedgerDate } from './ledgerDate';
-import {
-  agencySummaryToLedger,
-  separateIfIssuedEarly,
-  summaryRecord,
-  syncAgencyLine,
-} from './agencyLine';
+import { separateIfIssuedEarly, syncAgencyLine } from './agencyLine';
 
 type Row = Record<string, unknown>;
 type Input = z.output<(typeof BILLING_DOC_SCHEMAS)[BillingDocType]> & Row;
@@ -187,13 +180,6 @@ const col = (t: PgTable, name: string) => (t as unknown as Record<string, PgColu
 
 /** Documents that charge VAT keep the percent of their date in vat_rate. */
 const hasVat = (cfg: Config) => cfg.kind === 'tax' || !!cfg.vatOnFee;
-
-/**
- * A tax invoice given a tax of its own (ពន្ធកាត់ទុក 15%…) works at that percent whatever its
- * date: it becomes the vat_rate its amounts use.
- */
-const ownTaxPercent = (type: BillingDocType, values: Row): string | null =>
-  type === 'tax-invoices' && values.taxPercent != null ? String(values.taxPercent) : null;
 
 /**
  * The numbering period a document's date falls in: debit notes run per client per month
@@ -374,23 +360,6 @@ async function linkSummary(tx: Tx, type: BillingDocType, input: Input): Promise<
   return r ? { ...input, accountingRecordId: r.id } : input;
 }
 
-/**
- * A record summary on the right one of its shipment's two ledger rows: a THC-only summary on
- * the Invoice/THC (agency) row, which bills a DIS alone; the services' summary on the
- * shipment's own row (INV / DIS / DN).
- */
-async function routeSummary(
-  tx: Tx,
-  type: BillingDocType,
-  id: string | null,
-  input: Input,
-  req: Request,
-): Promise<Input> {
-  if (type !== 'record-summaries' || !input.accountingRecordId) return input;
-  const recordId = await summaryRecord(tx, id, input.accountingRecordId, input.lines, req);
-  return recordId === input.accountingRecordId ? input : { ...input, accountingRecordId: recordId };
-}
-
 function headerValues(type: BillingDocType, input: Input) {
   const { lines: _l, ...rest } = input;
   const numberCol = CONFIG[type].numberCol;
@@ -460,64 +429,11 @@ async function writeLines(
   );
 }
 
-/**
- * The saved order of a document's lines. A disbursement always lists the HBL / THC fee first,
- * then the customs processing fee, then the other lines in the order typed. A debit note's
- * lines come in its record summary's order, with the increase trucking fee always last; an
- * export's starts with the trucking fee and the LOLO empty container. Other documents keep the
- * order typed.
- */
-function docLineOrder<T extends { lines: { description?: string | null }[] }>(
-  type: BillingDocType,
-  input: T,
-  direction: string | null = null,
-): T {
-  let rank: (d: string) => number;
-  if (type === 'disbursements')
-    rank = (d) => (/\b(HBL|THC)\b/i.test(d) ? 0 : /CUSTOMS\s+PROCESSING/i.test(d) ? 1 : 2);
-  else if (type === 'debit-notes')
-    rank = (d) => {
-      const t = d.trim().toUpperCase();
-      if (/^INCREASE TRUCKING FEE\b/.test(t)) return 3;
-      if (direction !== 'EXPORT') return 2;
-      return /^TRUCKING FEE\b/.test(t) ? 0 : /^LOLO EMPTY CONTAINER\b/.test(t) ? 1 : 2;
-    };
-  else return input;
-  const lines = input.lines
-    .map((l, i) => ({ l, i }))
-    .sort((a, b) => rank(a.l.description ?? '') - rank(b.l.description ?? '') || a.i - b.i)
-    .map((x) => x.l);
-  return { ...input, lines };
-}
-
-/** A debit note's shipment direction (IMPORT / EXPORT), from its ledger row or saved note. */
-async function debitNoteDirection(
-  type: BillingDocType,
-  recordId: string | null | undefined,
-  docId?: string,
-): Promise<string | null> {
-  if (type !== 'debit-notes') return null;
-  const [r] = await queryRows<{ direction: string }>(
-    db,
-    sql`SELECT s.direction FROM accounting_records a
-        JOIN customs_declarations d ON d.id = a.declaration_id
-        JOIN shipments s ON s.id = d.shipment_id
-        WHERE a.id = coalesce(${recordId ?? null}::uuid,
-          (SELECT accounting_record_id FROM debit_notes WHERE id = ${docId ?? null}::uuid))`,
-  );
-  return r?.direction ?? null;
-}
-
 export async function createDoc(type: BillingDocType, typed: Input, req: Request): Promise<string> {
   const cfg = CONFIG[type];
-  typed = docLineOrder(
-    type,
-    typed,
-    await debitNoteDirection(type, typed.accountingRecordId as string | null | undefined),
-  );
   try {
     return await db.transaction(async (tx) => {
-      const input = await routeSummary(tx, type, null, await linkSummary(tx, type, typed), req);
+      const input = await linkSummary(tx, type, typed);
       const client = await loadClient(tx, input.clientId);
       await assertRecord(tx, input.accountingRecordId ?? null, input.clientId);
       const values = headerValues(type, input);
@@ -536,7 +452,6 @@ export async function createDoc(type: BillingDocType, typed: Input, req: Request
         values[cfg.numberCol] = await cfg.allocate(tx, date, client.code);
       // The VAT percent in force on the document's date (a shipment's: its ledger entry's).
       if (hasVat(cfg)) values.vatRate ??= await vatRateOn(tx, date);
-      if (ownTaxPercent(type, values)) values.vatRate = ownTaxPercent(type, values);
       const t = totals(
         cfg.kind,
         input.lines,
@@ -605,11 +520,6 @@ export async function updateDoc(
   opts: { resubmit?: boolean } = {},
 ): Promise<void> {
   const cfg = CONFIG[type];
-  typed = docLineOrder(
-    type,
-    typed,
-    await debitNoteDirection(type, typed.accountingRecordId as string | null | undefined, id),
-  );
   try {
     await db.transaction(async (tx) => {
       const before = await lockDoc(tx, type, id);
@@ -634,7 +544,7 @@ export async function updateDoc(
               // A revision stays on its declaration (the ledger entry it belongs to).
               ...(resubmit ? { declareNo: before.declareNo as string | null } : {}),
             }
-          : await routeSummary(tx, type, id, linkedInput, req);
+          : linkedInput;
       const client = await loadClient(tx, input.clientId);
       await assertRecord(tx, input.accountingRecordId ?? null, input.clientId);
       const values = headerValues(type, input);
@@ -667,16 +577,14 @@ export async function updateDoc(
         )
           values[cfg.numberCol] = await cfg.allocate(tx, newDate, client.code);
       }
-      // The document keeps its VAT percent while its date stays; a new date takes that date's
-      // (as does a tax invoice whose own tax was taken off).
+      // The document keeps its VAT percent while its date stays; a new date takes that date's.
       if (hasVat(cfg) && values.vatRate === undefined) {
         const date = String(values[cfg.dateCol]);
         values.vatRate =
-          date === String(before[cfg.dateCol]) && ownTaxPercent(type, before) === null
+          date === String(before[cfg.dateCol])
             ? (before.vatRate as string)
             : await vatRateOn(tx, date);
       }
-      if (ownTaxPercent(type, values)) values.vatRate = ownTaxPercent(type, values);
       const t = totals(
         cfg.kind,
         input.lines,
@@ -928,84 +836,6 @@ async function ledgerRowByDeclareNo(
   return d.recordId ?? insertLedger(tx, ledgerInputSchema.parse({ declarationId: d.id }), req);
 }
 
-/**
- * The Monthly Ledger row of a record summary approved before its declare no. is known: its
- * shipment's (the one it was made for, else the client's one shipment with its BL / HAWB no.).
- * A declaration that has its number meanwhile is used as it is (`declareNo` returned for the
- * summary); otherwise the row opens on the shipment's pending declaration, made on the
- * summary's date when there is none. Customs' number goes on that declaration later (on the
- * summary or on the shipping plan).
- */
-async function pendingLedgerRow(
-  tx: Tx,
-  doc: Row,
-  req: Request,
-): Promise<{ recordId: string; declareNo: string | null }> {
-  const noShipment = businessRule(
-    'This record summary is not linked to a shipping plan: enter the declare no. to approve it',
-  );
-  if (!doc.summaryDate) throw businessRule('Enter the date before approving the record summary');
-  let shipmentId = doc.shipmentId as string | null;
-  if (!shipmentId && String(doc.blNo ?? '').trim()) {
-    const hits = await queryRows<{ id: string }>(
-      tx,
-      sql`SELECT id FROM shipments WHERE client_id = ${doc.clientId as string} AND deleted_at IS NULL
-            AND upper(btrim(hbl_no)) = upper(btrim(${doc.blNo as string})) LIMIT 2`,
-    );
-    if (hits.length === 1) shipmentId = hits[0]!.id;
-  }
-  if (!shipmentId) throw noShipment;
-  const [ship] = await queryRows<{ clientId: string }>(
-    tx,
-    sql`SELECT client_id AS "clientId" FROM shipments WHERE id = ${shipmentId} AND deleted_at IS NULL`,
-  );
-  if (!ship) throw noShipment;
-  if (ship.clientId !== doc.clientId)
-    throw businessRule("The record summary's shipping plan belongs to a different client");
-  const decls = await queryRows<{ id: string; declareNo: string | null; recordId: string | null }>(
-    tx,
-    sql`SELECT d.id, d.declare_no AS "declareNo", a.id AS "recordId"
-        FROM customs_declarations d
-        LEFT JOIN accounting_records a ON a.declaration_id = d.id AND a.kind = 'SERVICE'
-        WHERE d.shipment_id = ${shipmentId} AND d.deleted_at IS NULL
-        ORDER BY d.declare_date, d.id`,
-  );
-  const numbered = decls.filter((d) => d.declareNo);
-  if (numbered.length > 1)
-    throw businessRule('The shipment has more than one declaration: enter the declare no.');
-  if (numbered.length === 1) {
-    const declareNo = numbered[0]!.declareNo!;
-    return {
-      recordId: await ledgerRowByDeclareNo(tx, { ...doc, declareNo }, req, 'record summary'),
-      declareNo,
-    };
-  }
-  const pending = decls[0];
-  if (pending?.recordId) return { recordId: pending.recordId, declareNo: null };
-  let declarationId = pending?.id;
-  if (!declarationId) {
-    const [made] = await tx
-      .insert(customsDeclarations)
-      .values({
-        shipmentId,
-        declareNo: null,
-        declareDate: String(doc.summaryDate),
-        portId: (doc.portId as string | null) ?? null,
-        createdById: req.auth!.userId,
-      })
-      .returning({ id: customsDeclarations.id });
-    declarationId = made!.id;
-  }
-  const recordId = await insertLedger(tx, ledgerInputSchema.parse({ declarationId }), req, {
-    pending: true,
-  });
-  await tx
-    .update(recordSummaries)
-    .set({ shipmentId })
-    .where(eq(recordSummaries.id, doc.id as string));
-  return { recordId, declareNo: null };
-}
-
 /** Undo what issuing wrote into the Monthly Ledger row (if that row still shows this document). */
 /**
  * The shipment's checked record summary, which decides its INV, THC, REIM and DN. One being
@@ -1048,8 +878,6 @@ async function summaryToLedger(
     })
     .from(recordSummaryLines)
     .where(eq(recordSummaryLines.recordSummaryId, summaryId));
-  // The Invoice/THC summary billed first: a DIS of its own, no tax invoice or debit note.
-  if (await isAgencyRow(tx, recordId)) return agencySummaryToLedger(tx, recordId, lines, req);
   // The agency invoice / THC paid in another month than the declaration is billed on a DIS
   // of its own in that month; the services' INV / DIS / DN leave it out.
   const thcLines = lines.filter((l) => isThcLine(l.description));
@@ -1066,10 +894,8 @@ async function summaryToLedger(
     })
     .where(eq(accountingRecords.id, recordId));
   await recompute(tx, recordId);
-  // No processing fee means no tax invoice, so no INV number; no DIS / DN charges, no DIS / DN
-  // number (e.g. the THC billed in another month leaves the services no disbursement).
+  // No processing fee means no tax invoice, so no INV number; no DN charges, no DN number.
   await syncInvoiceNumber(tx, recordId, req);
-  await syncDisbursementNumber(tx, recordId, req);
   await syncDebitNoteNumber(tx, recordId, req);
 }
 
@@ -1295,12 +1121,10 @@ export async function applyClearanceDate(
         ),
       )) as Row[];
     for (const d of drafts) {
-      // A tax invoice with a tax of its own keeps its percent.
-      const followsVat = hasVat(cfg) && ownTaxPercent(type, d) === null;
       const set: Row = {
         [cfg.dateCol]: date,
         ...(cfg.kind !== 'plain' ? { exchangeRate: rate } : {}),
-        ...(followsVat ? { vatRate } : {}),
+        ...(hasVat(cfg) ? { vatRate } : {}),
         ...(number ? { [cfg.numberCol!]: number } : {}),
       };
       await tx
@@ -1308,7 +1132,7 @@ export async function applyClearanceDate(
         .set(set as never)
         .where(eq(col(cfg.table, 'id'), d.id as string));
       // Moved past a VAT change: the draft's amounts follow its new percent.
-      if (followsVat && Number(d.vatRate) !== Number(vatRate))
+      if (hasVat(cfg) && Number(d.vatRate) !== Number(vatRate))
         await retotal(tx, type, d.id as string, rate, vatRate);
       await audit(
         tx,
@@ -1364,99 +1188,6 @@ async function retotal(
       .update(cfg.lines)
       .set(t.lines[i] as never)
       .where(eq(col(cfg.lines, 'id'), l.id as string));
-}
-
-/**
- * Settings → Exchange rates changed (added, corrected, imported, synced or deleted) on the
- * given effective dates: every Monthly Ledger entry and live (draft or issued) tax invoice /
- * DIS dated from each of those dates up to the next dated rate takes the rate now in force on
- * its own date, and the documents' KHR totals are recalculated. Void documents keep theirs.
- */
-export async function refreshExchangeRates(
-  tx: Tx,
-  effectiveDates: string[],
-  userId: string | null,
-): Promise<{ ledger: number; documents: number }> {
-  const dates = [...new Set(effectiveDates.filter(Boolean))];
-  if (!dates.length) return { ledger: 0, documents: 0 };
-  // Each date's span: from it to the next rate's date (after the change), open-ended if none.
-  const spans: { from: string; to: string | null }[] = [];
-  for (const d of dates) {
-    const [next] = await queryRows<{ d: string }>(
-      tx,
-      sql`SELECT to_char(effective_date, 'YYYY-MM-DD') AS d FROM exchange_rates
-          WHERE effective_date > ${d}::date ORDER BY effective_date LIMIT 1`,
-    );
-    spans.push({ from: d, to: next?.d ?? null });
-  }
-  const inSpans = (dateSql: string) =>
-    sql.join(
-      spans.map((s) =>
-        s.to
-          ? sql`(${sql.raw(dateSql)} >= ${s.from}::date AND ${sql.raw(dateSql)} < ${s.to}::date)`
-          : sql`${sql.raw(dateSql)} >= ${s.from}::date`,
-      ),
-      sql` OR `,
-    );
-  const rates = new Map<string, string>();
-  const rateFor = async (date: string) => {
-    if (!rates.has(date)) rates.set(date, await rateOn(tx, date));
-    return rates.get(date)!;
-  };
-
-  let ledger = 0;
-  const entries = await queryRows<{ id: string; date: string; rate: string }>(
-    tx,
-    sql`SELECT id, to_char(inv_date, 'YYYY-MM-DD') AS date, exchange_rate::text AS rate
-        FROM accounting_records WHERE ${inSpans('inv_date')}`,
-  );
-  for (const e of entries) {
-    const rate = await rateFor(e.date);
-    if (Number(rate) === Number(e.rate)) continue;
-    await tx
-      .update(accountingRecords)
-      .set({ exchangeRate: rate })
-      .where(eq(accountingRecords.id, e.id));
-    ledger++;
-  }
-
-  let documents = 0;
-  for (const type of ['tax-invoices', 'disbursements'] as const) {
-    const cfg = CONFIG[type];
-    const docs = await queryRows<{
-      id: string;
-      date: string;
-      rate: string;
-      vatRate: string | null;
-    }>(
-      tx,
-      sql`SELECT id, to_char(${sql.raw(cfg.dateSql)}, 'YYYY-MM-DD') AS date,
-                 exchange_rate::text AS rate,
-                 ${hasVat(cfg) ? sql`vat_rate::text` : sql`NULL`} AS "vatRate"
-          FROM ${sql.raw(cfg.sqlTable)}
-          WHERE status <> 'VOID' AND (${inSpans(cfg.dateSql)})`,
-    );
-    for (const d of docs) {
-      const rate = await rateFor(d.date);
-      if (Number(rate) === Number(d.rate)) continue;
-      await tx
-        .update(cfg.table)
-        .set({ exchangeRate: rate } as never)
-        .where(eq(col(cfg.table, 'id'), d.id));
-      await retotal(tx, type, d.id, rate, d.vatRate ?? String(DEFAULT_VAT_PERCENT));
-      documents++;
-    }
-  }
-  if (ledger || documents)
-    await audit(tx, {
-      action: 'UPDATE',
-      entity: 'exchange_rate',
-      entityId: null,
-      after: { refreshed: { from: dates, ledger, documents } },
-      reason: 'Exchange rate changed: entries and documents on those dates follow it',
-      userId,
-    });
-  return { ledger, documents };
 }
 
 /**
@@ -1586,9 +1317,6 @@ export async function deleteDoc(type: BillingDocType, id: string, req: Request):
       // The later numbers close up the gap.
       await resequence(tx, req);
     }
-    // A shipment's $0 DIS draft deleted: with no DIS charges it gives its number back too.
-    if (type === 'disbursements' && doc.accountingRecordId)
-      await syncDisbursementNumber(tx, String(doc.accountingRecordId), req);
     await audit(tx, { action: 'DELETE', entity: cfg.sqlTable, entityId: id, before: doc }, req);
   });
 }
@@ -1615,11 +1343,10 @@ export async function getDoc(type: BillingDocType, id: string): Promise<BillingD
         transportMode: string | null;
         loadType: string | null;
         flightNo: string | null;
-        kind: 'SERVICE' | 'AGENCY';
       }>(
         db,
         sql`SELECT d.declare_no AS "declareNo", s.transport_mode AS "transportMode", s.load_type AS "loadType",
-                   s.flight_no AS "flightNo", a.kind
+                   s.flight_no AS "flightNo"
             FROM accounting_records a JOIN customs_declarations d ON d.id = a.declaration_id
             LEFT JOIN shipments s ON s.id = d.shipment_id WHERE a.id = ${doc.accountingRecordId as string}`,
       )
@@ -1653,8 +1380,6 @@ export async function getDoc(type: BillingDocType, id: string): Promise<BillingD
   // Live from the Monthly Ledger, so a number the accountant corrects there shows here too.
   if (type === 'record-summaries' && doc.accountingRecordId)
     Object.assign(header, await ledgerNumbers(db, doc.accountingRecordId as string));
-  // The Invoice/THC summary: a DIS only, no tax invoice or debit note.
-  if (type === 'record-summaries' && rec?.kind === 'AGENCY') header.agencyThc = 'true';
   const s = (v: unknown) => (v === null || v === undefined ? undefined : String(v));
   return {
     id,
@@ -2000,7 +1725,7 @@ export async function releaseInvoiceSet(
       .where(eq(accountingRecords.id, recordId));
     await recompute(tx, recordId);
     // Not invoiced again: it waits for accounting to approve its record summary (or check its
-    // broker payment) once more. Deleting one document does this too, or the numbering would
+    // Chea payment) once more. Deleting one document does this too, or the numbering would
     // give the shipment a new number for it straight away; it keeps its other numbers.
     await tx
       .update(recordSummaries)
@@ -2337,43 +2062,12 @@ export async function setRecordSummaryReview(
     let recordId = doc.accountingRecordId as string | null;
     // Started from the shipping plan before the shipment was in the Monthly Ledger: approving
     // it puts the declaration there (as a checked credit note does), and the summary joins it.
-    // Without a declare no. yet, the row opens on the shipment's pending declaration.
     if (reviewStatus === 'CHECKED' && !recordId) {
-      const found = String(doc.declareNo ?? '').trim()
-        ? { recordId: await ledgerRowByDeclareNo(tx, doc, req, 'record summary'), declareNo: null }
-        : await pendingLedgerRow(tx, doc, req);
-      recordId = found.recordId;
+      recordId = await ledgerRowByDeclareNo(tx, doc, req, 'record summary');
       await tx
         .update(recordSummaries)
-        .set({
-          accountingRecordId: recordId,
-          ...(found.declareNo ? { declareNo: found.declareNo } : {}),
-        })
+        .set({ accountingRecordId: recordId })
         .where(eq(recordSummaries.id, id));
-    }
-    // On the right one of the shipment's rows: the THC alone on its Invoice/THC row, the
-    // services on its own row (either opened when missing).
-    if (reviewStatus === 'CHECKED' && recordId) {
-      const lines = await tx
-        .select({
-          description: recordSummaryLines.description,
-          qty: recordSummaryLines.qty,
-          unitPrice: recordSummaryLines.unitPrice,
-        })
-        .from(recordSummaryLines)
-        .where(eq(recordSummaryLines.recordSummaryId, id));
-      const routed = await summaryRecord(tx, id, recordId, lines, req, true);
-      if (routed && routed !== recordId) {
-        const from = recordId;
-        recordId = routed;
-        await tx
-          .update(recordSummaries)
-          .set({ accountingRecordId: recordId, ...(await ledgerNumbers(tx, recordId)) })
-          .where(eq(recordSummaries.id, id));
-        // Its old row keeps only what its issued documents bill.
-        if (doc.reviewStatus === 'CHECKED' || doc.reviewStatus === 'REVISION_REQUESTED')
-          await summaryOutOfLedger(tx, from);
-      }
     }
     await tx
       .update(recordSummaries)
@@ -2413,104 +2107,6 @@ export async function setRecordSummaryReview(
           reviewStatus,
           message,
         },
-      },
-      req,
-    );
-    return numbered;
-  });
-}
-
-/**
- * The declare no. of a submitted record summary that went in without one (accounting may
- * approve it on its date alone). It joins its declaration's Monthly Ledger row; an approved
- * one fills the row (INV, THC, REIM, DN) and the shipment gets its numbers, as on approval.
- */
-export async function setRecordSummaryDeclareNo(
-  id: string,
-  typed: string,
-  req: Request,
-): Promise<AssignedNumbers[]> {
-  const declareNo = typed.trim().toUpperCase();
-  if (!declareNo) throw businessRule('Enter the declare no.');
-  return db.transaction(async (tx) => {
-    const doc = await lockDoc(tx, 'record-summaries', id);
-    if (doc.status !== 'ISSUED')
-      throw businessRule('Only a submitted record summary takes its declare no. here');
-    if (String(doc.declareNo ?? '').trim())
-      throw conflict(`This record summary already has declare no. ${doc.declareNo}`);
-    const approved = doc.reviewStatus === 'CHECKED';
-    let recordId = doc.accountingRecordId as string | null;
-    // In the ledger already, on a declaration still pending: customs' number goes on it.
-    if (recordId) {
-      const [d] = await queryRows<{ id: string; declareNo: string | null }>(
-        tx,
-        sql`SELECT d.id, d.declare_no AS "declareNo" FROM accounting_records a
-            JOIN customs_declarations d ON d.id = a.declaration_id WHERE a.id = ${recordId}`,
-      );
-      if (d && !d.declareNo) {
-        const [taken] = await queryRows<{ reference: string }>(
-          tx,
-          sql`SELECT s.reference FROM customs_declarations x JOIN shipments s ON s.id = x.shipment_id
-              WHERE upper(x.declare_no) = upper(${declareNo}) AND x.deleted_at IS NULL LIMIT 1`,
-        );
-        if (taken) throw conflict(`${declareNo} is already declared on ${taken.reference}`);
-        await tx
-          .update(customsDeclarations)
-          .set({ declareNo })
-          .where(eq(customsDeclarations.id, d.id));
-      }
-      await tx.update(recordSummaries).set({ declareNo }).where(eq(recordSummaries.id, id));
-      await audit(
-        tx,
-        {
-          action: 'UPDATE',
-          entity: 'record_summaries',
-          entityId: id,
-          before: { declareNo: null },
-          after: { declareNo },
-        },
-        req,
-      );
-      return [];
-    }
-    if (!recordId)
-      recordId = approved
-        ? await ledgerRowByDeclareNo(tx, { ...doc, declareNo }, req, 'record summary')
-        : ((
-            await linkSummary(tx, 'record-summaries', {
-              clientId: doc.clientId,
-              declareNo,
-              accountingRecordId: null,
-            } as Input)
-          ).accountingRecordId as string | null);
-    if (approved && recordId) {
-      const lines = await tx
-        .select({
-          description: recordSummaryLines.description,
-          qty: recordSummaryLines.qty,
-          unitPrice: recordSummaryLines.unitPrice,
-        })
-        .from(recordSummaryLines)
-        .where(eq(recordSummaryLines.recordSummaryId, id));
-      recordId = (await summaryRecord(tx, id, recordId, lines, req, true)) ?? recordId;
-    }
-    await tx
-      .update(recordSummaries)
-      .set({ declareNo, accountingRecordId: recordId, ...(await ledgerNumbers(tx, recordId)) })
-      .where(eq(recordSummaries.id, id));
-    let numbered: AssignedNumbers[] = [];
-    if (approved && recordId) {
-      await summaryToLedger(tx, id, recordId, req);
-      numbered = await numberEligible(tx, req);
-    }
-    await audit(
-      tx,
-      {
-        action: 'UPDATE',
-        entity: 'record_summaries',
-        entityId: id,
-        before: { declareNo: null, accountingRecordId: doc.accountingRecordId },
-        after: { declareNo, accountingRecordId: recordId },
       },
       req,
     );

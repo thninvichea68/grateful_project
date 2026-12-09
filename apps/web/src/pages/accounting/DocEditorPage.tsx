@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useFieldArray, useForm, useWatch, type Control } from 'react-hook-form';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { BackLink, backRow } from '../../components/BackLink';
@@ -10,7 +10,6 @@ import {
   computeTaxDocument,
   computeTaxLine,
   lineAmount,
-  taxInvoiceLabels,
   usdToKhr,
   vatLabel,
   type BillingDoc,
@@ -20,7 +19,6 @@ import { useAuth } from '../../auth/AuthProvider';
 import {
   useCompany,
   useDocVatPercent,
-  useExchangeRateOn,
   useDoc,
   useDocAction,
   useDocs,
@@ -53,7 +51,6 @@ import {
   taxInvoiceServiceChoices,
   taxInvoiceServiceDescription,
 } from './taxInvoiceService';
-import { ContainerSizeSelect } from './ContainerSizeSelect';
 
 /** The three shipment documents: numbered from the Monthly Ledger, dated from clearance. */
 const SHIPMENT_DOCS = ['tax-invoices', 'disbursements', 'debit-notes'] as const;
@@ -200,13 +197,11 @@ export function initialValues(
         ? num((doc?.header ?? prefill)?.[f.name])
         : str((doc?.header ?? prefill)?.[f.name]);
   if (!header[cfg.dateField]) header[cfg.dateField] = today;
-  // An empty rate is filled with the rate of the document's date (see the editor).
+  if ('exchangeRate' in header && !header.exchangeRate) header.exchangeRate = '4026';
   if (type === 'record-summaries') {
     header.direction ||= 'IMPORT';
     header.transportMode ||= 'SEA';
     header.loadType ||= 'FCL';
-    // Not on the form: the shipping plan it was made for (approval opens its ledger row).
-    header.shipmentId = str((doc?.header ?? prefill)?.shipmentId);
   }
   const lines = (doc?.lines ?? (prefill?.lines as Values['lines'] | undefined) ?? []).map((l) => ({
     description: str(l.description),
@@ -274,32 +269,14 @@ function Editor({
   const watched = useWatch({ control, name: 'lines' });
   const rate = useWatch({ control, name: 'exchangeRate' }) as unknown as string | undefined;
   const docDate = useWatch({ control, name: cfg.dateField }) as unknown as string | undefined;
-  const containerSize = useWatch({ control, name: 'containerSize' }) as unknown as
-    string | undefined;
   // The percent in force on the document's date (Settings → Tax Management); a saved
-  // document keeps its own while its date stays (one saved with a tax of its own has no VAT
-  // percent to keep).
-  const dateVatPercent = useDocVatPercent(
+  // document keeps its own while its date stays.
+  const vatPercent = useDocVatPercent(
     docDate,
     doc
-      ? { date: doc.date, vatRate: doc.header.taxPercent == null ? doc.header.vatRate : null }
+      ? { date: doc.date, vatRate: doc.header.vatRate }
       : { date: str(prefill?.[cfg.dateField]), vatRate: str(prefill?.vatRate) || null },
   );
-  // A tax invoice's own tax (ពន្ធកាត់ទុក 15%…) in place of VAT: its names and percent.
-  const [taxNameKm, taxNameEn, taxPercent] = useWatch({
-    control,
-    name: ['taxNameKm', 'taxNameEn', 'taxPercent'],
-  }) as unknown as (string | undefined)[];
-  const ownPercent = String(taxPercent ?? '')
-    .replace(/,/g, '')
-    .trim();
-  const vatPercent =
-    cfg.tax && ownPercent !== '' && Number.isFinite(Number(ownPercent))
-      ? Number(ownPercent)
-      : dateVatPercent;
-  const taxLabel = cfg.tax
-    ? taxInvoiceLabels(vatPercent, { taxNameKm, taxNameEn }).short
-    : vatLabel(vatPercent);
   const clientId = useWatch({ control, name: 'clientId' });
   const quotation = prefill?.quotation as { quoteNo: string; version: number } | undefined;
   const quotationCharges = Array.isArray(prefill?.quotationCharges)
@@ -383,20 +360,6 @@ function Editor({
   const [correcting, setCorrecting] = useState(false);
   const [deletingInvoice, setDeletingInvoice] = useState(false);
   const linked = !!defaults.accountingRecordId && isShipmentDoc(type);
-  // The rate follows the document's date (Settings → Exchange rates): filled in when empty and
-  // taken again whenever the date changes. A shipment's comes from its ledger entry instead.
-  const hasRate = 'exchangeRate' in defaults;
-  const rateLocked = !hasRate || linked || issuedEdit;
-  const dateRate = useExchangeRateOn(rateLocked ? null : docDate);
-  useEffect(() => {
-    const on = dateRate.data;
-    if (rateLocked || !on || on.date !== docDate) return;
-    const initial = defaults as Record<string, unknown>;
-    if (docDate === initial[cfg.dateField] && initial.exchangeRate) return;
-    if (Number(rate) === Number(on.usdToKhr)) return;
-    setValue('exchangeRate', String(Number(on.usdToKhr)) as never, { shouldDirty: true });
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- only on a new date / its rate
-  }, [dateRate.data, docDate, rateLocked]);
   const ledger = useLedgerRow(
     doc?.accountingRecordId && isShipmentDoc(type) ? doc.accountingRecordId : null,
   );
@@ -460,23 +423,13 @@ function Editor({
       planUnit(f.name) ||
       f.name === 'customerVattin';
     const placeholder =
-      f.name === cfg.numberField && isShipmentDoc(type)
-        ? 'Given automatically'
-        : f.name === 'taxPercent'
-          ? `${dateVatPercent} (VAT of the invoice date)`
-          : f.placeholder;
+      f.name === cfg.numberField && isShipmentDoc(type) ? 'Given automatically' : f.placeholder;
     return (
       <div className={dh.field} data-half={f.half || undefined} key={f.name}>
         <label htmlFor={`d-${f.name}`} title={f.label}>
           {f.label}
         </label>
-        {f.name === 'containerSize' ? (
-          <ContainerSizeSelect
-            id={`d-${f.name}`}
-            value={containerSize}
-            onChange={(v) => setValue(f.name, v as never, { shouldDirty: true })}
-          />
-        ) : f.type === 'select' ? (
+        {f.type === 'select' ? (
           <select id={`d-${f.name}`} className="form-select-box" {...register(f.name)}>
             <option value="">—</option>
             {lookups.data &&
@@ -490,7 +443,7 @@ function Editor({
           <NumberInput
             id={`d-${f.name}`}
             className="form-field-box"
-            decimals={f.name === 'exchangeRate' ? 4 : f.name === 'taxPercent' ? 2 : 3}
+            decimals={f.name === 'exchangeRate' ? 4 : 3}
             placeholder={placeholder}
             readOnly={locked}
             title={planCbm(f.name) ? 'From the shipping plan: change the CBM there' : undefined}
@@ -699,7 +652,11 @@ function Editor({
                 <div className="cx-title">
                   <div>
                     <h3>Line items</h3>
-                    <p>{cfg.tax ? `${taxLabel} is added per line` : 'No VAT on this document'}</p>
+                    <p>
+                      {cfg.tax
+                        ? `${vatLabel(vatPercent)} is added per line`
+                        : 'No VAT on this document'}
+                    </p>
                   </div>
                 </div>
                 {editable && (
@@ -732,7 +689,7 @@ function Editor({
                       {cfg.tax ? (
                         <>
                           <th>Sub total</th>
-                          <th>{taxLabel}</th>
+                          <th>{vatLabel(vatPercent)}</th>
                           <th>Amount</th>
                         </>
                       ) : (
@@ -930,7 +887,7 @@ function Editor({
                         <b>{fmtMoney(totals.subtotal)}</b>
                       </div>
                       <div>
-                        <span>{taxLabel}</span>
+                        <span>{vatLabel(vatPercent)}</span>
                         <b>{fmtMoney(totals.vat)}</b>
                       </div>
                     </>

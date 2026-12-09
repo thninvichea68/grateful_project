@@ -124,32 +124,21 @@ describe('Invoice Excel', () => {
     expect(ws.getCell('A2').alignment?.horizontal).toBe('centerContinuous');
     expect(ws.getCell('H2').alignment?.horizontal).toBe('centerContinuous');
     expect(ws.getCell('A3').value).toBe(company.nameEn);
-    expect(text(ws.getCell('A4').value)).toBe('លេខអត្តសញ្ញាណកម្ម អតប (VATTIN) : K008-902404873');
-    // Mixed text as printed: Khmer in the Khmer font, English and figures in Arial.
-    expect(
-      (
-        ws.getCell('A4').value as { richText: { text: string; font: { name: string } }[] }
-      ).richText.map((p) => [p.text, p.font.name]),
-    ).toEqual([
-      ['លេខអត្តសញ្ញាណកម្ម អតប (', 'Khmer OS Siemreap'],
-      ['VATTIN) : K008-902404873', 'Arial'],
-    ]);
+    expect(ws.getCell('A4').value).toBe('លេខអត្តសញ្ញាណកម្ម អតប (VATTIN) : K008-902404873');
     expect(ws.getCell('H1').value).toBeNull(); // issued: no DRAFT mark
     expect(ws.getCell('A8').border?.top?.style).toBe('thick');
     expect(ws.getCell('A8').value).toBeNull();
     expect(ws.getCell('A9').value).toBe('វិក្កយបត្រអាករ');
     expect(ws.getCell('A10').value).toBe('TAX INVOICE');
-    // Customer on the left; the invoice on the right from D, its number and date values lined up in G.
+    // Customer on the left; the invoice on the right, its lines left-aligned from D, as printed.
     expect(text(ws.getCell('A13').value)).toBe('JR APPAREL CO.,LTD');
-    expect(text(ws.getCell('D12').value)).toBe('លេខវិក្កយបត្រ / Invoice No: ');
-    expect(ws.getCell('G12').value).toBe('GS26-360');
-    expect(text(ws.getCell('D13').value)).toBe('កាលបរិច្ឆេទ / Invoice Date: ');
-    expect(ws.getCell('G13').value).toBe('03-SEP-2026');
+    expect(text(ws.getCell('D12').value)).toBe('លេខវិក្កយបត្រ / Invoice No: GS26-360');
+    expect(text(ws.getCell('D13').value)).toBe('កាលបរិច្ឆេទវិក្កយបត្រ / Invoice Date: 03-SEP-2026');
     // A long address takes a second row rather than a merged, wrapped cell.
     expect(text(ws.getCell('A14').value)).toMatch(/^អាស័យដ្ឋាន \/ Address: KAOH KNOR/);
     expect(text(ws.getCell('A15').value)).toBe('STUENG DISTRICT, KANDAL');
     expect(ws.getCell('D16').value).toBe('GROSS WEIGHT: 16,864.80 KGS');
-    expect(ws.getCell('D21').value).toBe('EXCHANGE RATE: 1 USD = 4,100 KHR');
+    expect(ws.getCell('D21').value).toBe('Exchange Rate: 1USD = 4,100 KHR');
     expect(ws.getCell('D21').alignment?.horizontal).toBe('left');
     // Two-line headings between 2px rules; lines with formulas.
     expect(text(ws.getCell('B23').value)).toBe('បរិយាយមុខទំនិញ\nDescription');
@@ -159,7 +148,7 @@ describe('Invoice Excel', () => {
     expect(ws.getCell('G24').value).toMatchObject({ formula: 'ROUND(F24*0.1,2)', result: 24.2 });
     expect(ws.getCell('H24').value).toMatchObject({ formula: 'F24+G24', result: 266.2 });
     // Totals between double rules, KHR and USD.
-    expect(text(ws.getCell('C26').value)).toBe('សរុប SUB TOTAL');
+    expect(ws.getCell('C26').value).toBe('សរុប SUB TOTAL');
     expect(ws.getCell('A26').border?.top?.style).toBe('double');
     expect(ws.getCell('H26').value).toMatchObject({ formula: 'SUM(F24:F24)', result: 242 });
     expect(ws.getCell('H27').value).toMatchObject({ formula: 'SUM(G24:G24)', result: 24.2 });
@@ -183,11 +172,6 @@ describe('Invoice Excel', () => {
     await exportInvoiceExcel({ ...tax, header: { ...tax.header, transportMode: 'AIR' } }, company);
     const ws = (await load()).getWorksheet('GS26-360')!;
     expect(ws.getCell('D17').value).toBe('VOLUME: NON');
-    // The house bill is a house air waybill by air.
-    const labels = (w: typeof ws) =>
-      Array.from({ length: 22 }, (_, i) => String(w.getCell(i + 1, 1).value ?? ''));
-    expect(labels(sea)).toContain('HBL: COSU6464276980');
-    expect(labels(ws)).toContain('HAWB: COSU6464276980');
   });
 
   it('by air prints the Container No. as the FLIGHT NO, else the shipment’s flight no.', async () => {
@@ -232,12 +216,9 @@ describe('Invoice Excel', () => {
     const ws = (await load()).getWorksheet('JR2609001')!;
     expect(ws.model.merges).toEqual([]);
     expect(ws.getCell('A2').value).toBe('DEBIT NOTE');
-    expect(text(ws.getCell('A4').value)).toBe('CUSTOMER: JR APPAREL CO.,LTD');
-    // DN NO and DN DATE: labels from C, both values lined up in E.
-    expect(ws.getCell('C4').value).toBe('DN NO: ');
-    expect(ws.getCell('E4').value).toBe('JR2609001');
-    expect(ws.getCell('C5').value).toBe('DN DATE: ');
-    expect(ws.getCell('E5').value).toBe('03-SEP-2026');
+    expect(text(ws.getCell('A4').value)).toBe('Customer: JR APPAREL CO.,LTD');
+    expect(text(ws.getCell('D4').value)).toBe('DN No: JR2609001');
+    expect(text(ws.getCell('D5').value)).toBe('DN Date: 03-SEP-2026');
     expect(text(ws.getCell('A6').value)).toBe('DISTRICT, KANDAL'); // the address's second row
     expect(ws.getCell('A7').value).toBe('SHIPPER: JR APPAREL CO., LTD.');
     expect(ws.getCell('B13').value).toBe('DESCRIPTION');
@@ -357,7 +338,7 @@ describe('Month pack Excel', () => {
     expect(st.getCell('A2').value).toBe(company.nameKm); // the invoice's letterhead
     expect(st.getCell('A8').value).toBe('Account Statement');
     expect(st.getCell('A9').value).toBe('Date: 01-09-2026 ~ 30-09-2026');
-    expect(st.getCell('A11').value).toBe('CUSTOMER: JR APPAREL CO., LTD.');
+    expect(st.getCell('A11').value).toBe('JR APPAREL CO., LTD.');
     expect(st.getCell('C14').value).toBe('INV Number');
     expect(st.getCell('C16').value).toBe('GS26-360');
     expect(st.getCell('B16').numFmt).toBe('dd\\-mmm\\-yyyy');
